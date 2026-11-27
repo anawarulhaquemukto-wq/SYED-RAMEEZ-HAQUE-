@@ -1,0 +1,485 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 40 &&
+             data.subjects is list && data.subjects.size() >= 1 && data.subjects.size() <= 12 &&
+             data.subjects[0] is string &&
+             data.preferredStudyMode in ['spaced_repetition', 'active_recall', 'quiz_drill', 'mixed'] &&
+             data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 5 && data.dailyGoalMinutes <= 360 &&
+             data.totalCardsReviewed is int && data.totalCardsReviewed >= 0 &&
+             data.totalQuizzesCompleted is int && data.totalQuizzesCompleted >= 0 &&
+             data.totalStudyMinutes is int && data.totalStudyMinutes >= 0 &&
+             data.streakDays is int && data.streakDays >= 0;
+    }
+
+    function isValidDeck(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.description is string && data.description.size() <= 240 &&
+             data.cardCount is int && data.cardCount >= 0 && data.cardCount <= 5000 &&
+             data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 5000 &&
+             data.lastAccuracyPercent is int && data.lastAccuracyPercent >= 0 && data.lastAccuracyPercent <= 100;
+    }
+
+    function isValidCard(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.deckId is string && isValidId(data.deckId) &&
+             data.front is string && data.front.size() >= 1 && data.front.size() <= 400 &&
+             data.back is string && data.back.size() >= 1 && data.back.size() <= 800 &&
+             data.hint is string && data.hint.size() <= 200 &&
+             data.masteryLevel is int && data.masteryLevel >= 0 && data.masteryLevel <= 5 &&
+             data.reviewCount is int && data.reviewCount >= 0 &&
+             data.correctCount is int && data.correctCount >= 0 &&
+             data.nextReviewAtMillis is int && data.nextReviewAtMillis >= 0;
+    }
+
+    function isValidQuizResult(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80 &&
+             data.quizTitle is string && data.quizTitle.size() >= 1 && data.quizTitle.size() <= 100 &&
+             data.correctCount is int && data.correctCount >= 0 &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50 &&
+             data.correctCount <= data.totalQuestions &&
+             data.scorePercent is int && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.weakTopics is list && data.weakTopics.size() <= 10 &&
+             (data.weakTopics.size() == 0 || data.weakTopics[0] is string) &&
+             data.studyMode in ['quiz', 'flashcards', 'group'];
+    }
+
+    function isValidTutorMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.role in ['user', 'model'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 8000 &&
+             data.subjectContext is string && data.subjectContext.size() <= 60;
+    }
+
+    function isValidQuizBankQuestion(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80 &&
+             data.subtopic is string && data.subtopic.size() >= 1 && data.subtopic.size() <= 80 &&
+             data.question is string && data.question.size() >= 3 && data.question.size() <= 600 &&
+             data.options is list && data.options.size() >= 2 && data.options.size() <= 4 &&
+             data.options[0] is string && data.options[1] is string &&
+             data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex < data.options.size() &&
+             data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 800 &&
+             data.difficulty is int && data.difficulty >= 1 && data.difficulty <= 3 &&
+             data.timesAnswered is int && data.timesAnswered >= 0 &&
+             data.timesCorrect is int && data.timesCorrect >= 0 && data.timesCorrect <= data.timesAnswered &&
+             data.streak is int && data.streak >= 0 &&
+             data.lastAnsweredAtMillis is int && data.lastAnsweredAtMillis >= 0;
+    }
+
+    function isValidStudySession(data) {
+      return data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.joinCode is string && data.joinCode.matches('^[A-Z0-9]{6}$') &&
+             data.focusGoal is string && data.focusGoal.size() <= 160 &&
+             data.status in ['active', 'completed'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string &&
+             data.memberNames is list && data.memberNames.size() >= 1 && data.memberNames.size() <= 20 &&
+             data.memberNames[0] is string &&
+             data.timerRunning is bool &&
+             data.timerDurationMinutes is int && data.timerDurationMinutes >= 5 && data.timerDurationMinutes <= 120 &&
+             data.timerStartedAtMillis is int && data.timerStartedAtMillis >= 0 &&
+             data.sharedDeckTitle is string && data.sharedDeckTitle.size() <= 80;
+    }
+
+    function isValidGroupMessage(data) {
+      return data.sessionId is string && isValidId(data.sessionId) &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.kind in ['chat', 'note', 'system'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string;
+    }
+
+    function isValidSharedCard(data) {
+      return data.sessionId is string && isValidId(data.sessionId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.front is string && data.front.size() >= 1 && data.front.size() <= 400 &&
+             data.back is string && data.back.size() >= 1 && data.back.size() <= 800 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string;
+    }
+
+    // --- USER PROFILE & PERSONAL DATA ---
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'gradeLevel', 'subjects', 'preferredStudyMode',
+                         'dailyGoalMinutes', 'totalCardsReviewed', 'totalQuizzesCompleted',
+                         'totalStudyMinutes', 'streakDays', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'gradeLevel', 'subjects', 'preferredStudyMode',
+                         'dailyGoalMinutes', 'totalCardsReviewed', 'totalQuizzesCompleted',
+                         'totalStudyMinutes', 'streakDays', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'gradeLevel', 'subjects', 'preferredStudyMode',
+                         'dailyGoalMinutes', 'totalCardsReviewed', 'totalQuizzesCompleted',
+                         'totalStudyMinutes', 'streakDays', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /decks/{deckId} {
+        allow get: if isOwner(userId) && isValidId(deckId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deckId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'subject', 'description', 'cardCount',
+                           'masteredCount', 'lastAccuracyPercent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'subject', 'description', 'cardCount',
+                           'masteredCount', 'lastAccuracyPercent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidDeck(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deckId) &&
+                         isValidDeck(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'subject', 'description', 'cardCount',
+                           'masteredCount', 'lastAccuracyPercent', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(deckId);
+
+        match /cards/{cardId} {
+          allow get: if isOwner(userId) && isValidId(deckId) && isValidId(cardId);
+          allow list: if isOwner(userId) && isValidId(deckId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(deckId) &&
+                           isValidId(cardId) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().deckId == deckId &&
+                           incoming().keys().hasAll([
+                             'userId', 'deckId', 'front', 'back', 'hint', 'masteryLevel',
+                             'reviewCount', 'correctCount', 'nextReviewAtMillis', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'userId', 'deckId', 'front', 'back', 'hint', 'masteryLevel',
+                             'reviewCount', 'correctCount', 'nextReviewAtMillis', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           isValidCard(incoming()) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/decks/$(deckId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(deckId) &&
+                           isValidId(cardId) &&
+                           isValidCard(incoming()) &&
+                           incoming().userId == existing().userId &&
+                           incoming().deckId == existing().deckId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'front', 'back', 'hint', 'masteryLevel',
+                             'reviewCount', 'correctCount', 'nextReviewAtMillis', 'updatedAt'
+                           ]);
+
+          allow delete: if isOwner(userId) && isValidId(deckId) && isValidId(cardId);
+        }
+      }
+
+      match /quizResults/{resultId} {
+        allow get: if isOwner(userId) && isValidId(resultId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(resultId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'subject', 'topic', 'quizTitle', 'correctCount', 'totalQuestions',
+                           'scorePercent', 'durationSeconds', 'weakTopics', 'studyMode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'subject', 'topic', 'quizTitle', 'correctCount', 'totalQuestions',
+                           'scorePercent', 'durationSeconds', 'weakTopics', 'studyMode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidQuizResult(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(resultId);
+      }
+
+      match /tutorMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'role', 'text', 'subjectContext', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'role', 'text', 'subjectContext', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidTutorMessage(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      match /questionBank/{questionId} {
+        allow get: if isOwner(userId) && isValidId(questionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(questionId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'subject', 'topic', 'subtopic', 'question', 'options',
+                           'correctIndex', 'explanation', 'difficulty', 'timesAnswered',
+                           'timesCorrect', 'streak', 'lastAnsweredAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'subject', 'topic', 'subtopic', 'question', 'options',
+                           'correctIndex', 'explanation', 'difficulty', 'timesAnswered',
+                           'timesCorrect', 'streak', 'lastAnsweredAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidQuizBankQuestion(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(questionId) &&
+                         isValidQuizBankQuestion(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'difficulty', 'timesAnswered', 'timesCorrect', 'streak',
+                           'lastAnsweredAtMillis', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(questionId);
+      }
+    }
+
+    // --- COLLABORATIVE GROUP STUDY SESSIONS ---
+
+    match /studySessions/{sessionId} {
+      // Single-doc get by 6-char room code is allowed for signed-in students (no PII stored here)
+      allow get: if isSignedIn() && isValidId(sessionId);
+      // List queries must filter by memberUids array-contains uid
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       sessionId.matches('^[A-Z0-9]{6}$') &&
+                       incoming().hostId == request.auth.uid &&
+                       incoming().joinCode == sessionId &&
+                       incoming().status == 'active' &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().memberNames.size() == 1 &&
+                       incoming().keys().hasAll([
+                         'hostId', 'hostName', 'title', 'subject', 'joinCode', 'focusGoal', 'status',
+                         'memberUids', 'memberNames', 'timerRunning', 'timerDurationMinutes',
+                         'timerStartedAtMillis', 'sharedDeckTitle', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostId', 'hostName', 'title', 'subject', 'joinCode', 'focusGoal', 'status',
+                         'memberUids', 'memberNames', 'timerRunning', 'timerDurationMinutes',
+                         'timerStartedAtMillis', 'sharedDeckTitle', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidStudySession(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(sessionId) &&
+                       isValidStudySession(incoming()) &&
+                       existing().status == 'active' &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().joinCode == existing().joinCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         // Action 1: Student joins active study session
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberNames.size() == existing().memberNames.size() + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+                         ) ||
+                         // Action 2: Current member updates shared timer, focus goal, or shared deck title
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'timerRunning', 'timerDurationMinutes', 'timerStartedAtMillis',
+                             'focusGoal', 'sharedDeckTitle', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 3: Host ends/completes the session (terminal lock)
+                         (
+                           existing().hostId == request.auth.uid &&
+                           incoming().status == 'completed' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'timerRunning', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(sessionId) && resource.data.hostId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(messageId) &&
+                      request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && isValidId(sessionId) &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(messageId) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().sessionId == sessionId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'sessionId', 'senderId', 'senderName', 'text', 'kind', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'sessionId', 'senderId', 'senderName', 'text', 'kind', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidGroupMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/studySessions/$(sessionId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(messageId) &&
+                         isValidGroupMessage(incoming()) &&
+                         incoming().sessionId == existing().sessionId &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().memberUids.hasAll(existing().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(messageId) &&
+                         resource.data.senderId == request.auth.uid;
+      }
+
+      match /sharedCards/{cardId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(cardId) &&
+                      request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && isValidId(sessionId) &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(cardId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().sessionId == sessionId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'sessionId', 'authorId', 'authorName', 'front', 'back', 'subject', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'sessionId', 'authorId', 'authorName', 'front', 'back', 'subject', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidSharedCard(incoming()) &&
+                         exists(/databases/$(database)/documents/studySessions/$(sessionId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(cardId) &&
+                         isValidSharedCard(incoming()) &&
+                         incoming().sessionId == existing().sessionId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().memberUids.hasAll(existing().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(cardId) &&
+                         resource.data.authorId == request.auth.uid;
+      }
+    }
+  }
+}

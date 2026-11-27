@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">StudyPulse</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="auth_headline">Study smarter with your AI-powered learning studio</string>
+    <string name="auth_subtitle">Spaced-repetition flashcards, adaptive quizzes, real-time group rooms, and an AI tutor tuned to your class and progress.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_cards">Cards</string>
+    <string name="nav_quiz">Quiz</string>
+    <string name="nav_groups">Groups</string>
+    <string name="nav_tutor">AI Tutor</string>
+    <string name="nav_progress">Progress</string>
+    <string name="empty_decks_title">No flashcard decks yet</string>
+    <string name="empty_decks_subtitle">Create a custom deck or let Gemini generate high-yield flashcards for your class.</string>
+    <string name="empty_groups_title">No study rooms yet</string>
+    <string name="empty_groups_subtitle">Create a group study room and share the 6-character code with classmates, or join an active room.</string>
+    <string name="empty_progress_title">No quiz attempts yet</string>
+    <string name="empty_progress_subtitle">Complete an adaptive quiz or flashcard session to unlock accuracy trends and weak-topic insights.</string>
+    <string name="cd_hero_banner">StudyPulse sunlit desk illustration</string>
+    <string name="cd_group_banner">Collaborative group study illustration</string>
+    <string name="cd_tutor_emblem">StudyPulse AI tutor emblem</string>
+    <string name="cd_sign_out">Sign out</string>
+    <string name="cd_edit_profile">Edit study profile</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_copy_message">Copy tutor response</string>
+    <string name="cd_close_tutor_sheet">Close AI tutor chat</string>
+    <string name="ask_ai_tutor">Ask AI Tutor</string>
+</resources>

@@ -1,0 +1,236 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student profile, academic context, study preferences, and aggregate progress metrics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the student." },
+        "displayName": { "type": "string", "description": "Student display name." },
+        "gradeLevel": { "type": "string", "description": "Current class or academic level (e.g., Grade 11, University Sophomore)." },
+        "subjects": { "type": "array", "description": "List of subjects the student is studying." },
+        "preferredStudyMode": {
+          "type": "string",
+          "enum": ["spaced_repetition", "active_recall", "quiz_drill", "mixed"],
+          "description": "Preferred effective study mode."
+        },
+        "dailyGoalMinutes": { "type": "integer", "description": "Daily study goal in minutes." },
+        "totalCardsReviewed": { "type": "integer", "description": "Total flashcards reviewed." },
+        "totalQuizzesCompleted": { "type": "integer", "description": "Total quizzes completed." },
+        "totalStudyMinutes": { "type": "integer", "description": "Total minutes studied." },
+        "streakDays": { "type": "integer", "description": "Current consecutive study days streak." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "displayName", "gradeLevel", "subjects", "preferredStudyMode",
+        "dailyGoalMinutes", "totalCardsReviewed", "totalQuizzesCompleted",
+        "totalStudyMinutes", "streakDays", "createdAt", "updatedAt"
+      ]
+    },
+    "FlashcardDeck": {
+      "title": "FlashcardDeck",
+      "description": "A subject-specific flashcard deck owned by a student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "cardCount": { "type": "integer" },
+        "masteredCount": { "type": "integer" },
+        "lastAccuracyPercent": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "title", "subject", "description", "cardCount",
+        "masteredCount", "lastAccuracyPercent", "createdAt", "updatedAt"
+      ]
+    },
+    "Flashcard": {
+      "title": "Flashcard",
+      "description": "Individual spaced-repetition flashcard within a deck.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deckId": { "type": "string" },
+        "front": { "type": "string" },
+        "back": { "type": "string" },
+        "hint": { "type": "string" },
+        "masteryLevel": { "type": "integer" },
+        "reviewCount": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "nextReviewAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "deckId", "front", "back", "hint", "masteryLevel",
+        "reviewCount", "correctCount", "nextReviewAtMillis", "createdAt", "updatedAt"
+      ]
+    },
+    "QuizResult": {
+      "title": "QuizResult",
+      "description": "Completed quiz or study session performance log for progress tracking and AI personalization.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "subject": { "type": "string" },
+        "topic": { "type": "string" },
+        "quizTitle": { "type": "string" },
+        "correctCount": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "scorePercent": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "weakTopics": { "type": "array" },
+        "studyMode": { "type": "string", "enum": ["quiz", "flashcards", "group"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "subject", "topic", "quizTitle", "correctCount", "totalQuestions",
+        "scorePercent", "durationSeconds", "weakTopics", "studyMode", "createdAt", "updatedAt"
+      ]
+    },
+    "TutorMessage": {
+      "title": "TutorMessage",
+      "description": "Persistent AI tutor chat message scoped to a student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "subjectContext": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "text", "subjectContext", "createdAt", "updatedAt"]
+    },
+    "StudySession": {
+      "title": "StudySession",
+      "description": "Collaborative group study room with synchronized Pomodoro timer and shared deck focus.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "hostName": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "joinCode": { "type": "string" },
+        "focusGoal": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "completed"] },
+        "memberUids": { "type": "array" },
+        "memberNames": { "type": "array" },
+        "timerRunning": { "type": "boolean" },
+        "timerDurationMinutes": { "type": "integer" },
+        "timerStartedAtMillis": { "type": "integer" },
+        "sharedDeckTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hostId", "hostName", "title", "subject", "joinCode", "focusGoal", "status",
+        "memberUids", "memberNames", "timerRunning", "timerDurationMinutes",
+        "timerStartedAtMillis", "sharedDeckTitle", "createdAt", "updatedAt"
+      ]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Message or study note shared inside a collaborative group study session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "kind": { "type": "string", "enum": ["chat", "note", "system"] },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "senderId", "senderName", "text", "kind", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SharedFlashcard": {
+      "title": "SharedFlashcard",
+      "description": "Flashcard contributed to a group study session for live peer practice.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "front": { "type": "string" },
+        "back": { "type": "string" },
+        "subject": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "authorId", "authorName", "front", "back", "subject", "memberUids", "createdAt", "updatedAt"]
+    },
+    "QuizBankQuestion": {
+      "title": "QuizBankQuestion",
+      "description": "Adaptive multiple-choice quiz question stored in the student's Firestore question bank with mastery and difficulty metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "subject": { "type": "string" },
+        "topic": { "type": "string" },
+        "subtopic": { "type": "string" },
+        "question": { "type": "string" },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "integer" },
+        "explanation": { "type": "string" },
+        "difficulty": { "type": "integer" },
+        "timesAnswered": { "type": "integer" },
+        "timesCorrect": { "type": "integer" },
+        "streak": { "type": "integer" },
+        "lastAnsweredAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "subject", "topic", "subtopic", "question", "options",
+        "correctIndex", "explanation", "difficulty", "timesAnswered",
+        "timesCorrect", "streak", "lastAnsweredAtMillis", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Student profile and study preferences."
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": { "$ref": "#/entities/FlashcardDeck" },
+      "description": "Student's personal flashcard decks."
+    },
+    "/users/{userId}/decks/{deckId}/cards/{cardId}": {
+      "schema": { "$ref": "#/entities/Flashcard" },
+      "description": "Flashcards belonging to a student's deck."
+    },
+    "/users/{userId}/quizResults/{resultId}": {
+      "schema": { "$ref": "#/entities/QuizResult" },
+      "description": "Completed quiz and study progress records."
+    },
+    "/users/{userId}/tutorMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/TutorMessage" },
+      "description": "AI tutor conversation history for the student."
+    },
+    "/users/{userId}/questionBank/{questionId}": {
+      "schema": { "$ref": "#/entities/QuizBankQuestion" },
+      "description": "Student's adaptive quiz question bank stored in Firestore."
+    },
+    "/studySessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/StudySession" },
+      "description": "Collaborative group study sessions keyed by 6-char room code."
+    },
+    "/studySessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Real-time messages and shared notes inside a group study session."
+    },
+    "/studySessions/{sessionId}/sharedCards/{cardId}": {
+      "schema": { "$ref": "#/entities/SharedFlashcard" },
+      "description": "Shared flashcards contributed by members of a group study session."
+    }
+  }
+}

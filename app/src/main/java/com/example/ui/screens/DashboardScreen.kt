@@ -1,0 +1,651 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.FlashcardDeck
+import com.example.model.PersonalizedStudyPlan
+import com.example.model.QuizResult
+import com.example.model.StudyMode
+import com.example.model.StudyRecommendation
+import com.example.model.SubjectProgressSummary
+import com.example.model.UserProfile
+import com.example.ui.state.AsyncState
+import com.example.ui.theme.MonoFontFamily
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DashboardScreen(
+  profile: UserProfile?,
+  decks: List<FlashcardDeck>,
+  quizResults: List<QuizResult>,
+  subjectSummaries: List<SubjectProgressSummary>,
+  studyPlanState: AsyncState<PersonalizedStudyPlan>,
+  onEditProfile: () -> Unit,
+  onSignOut: () -> Unit,
+  onSelectStudyMode: (StudyMode) -> Unit,
+  onRefreshStudyPlan: () -> Unit,
+  onLaunchRecommendation: (StudyRecommendation) -> Unit,
+  onNavigateCards: () -> Unit,
+  onNavigateQuiz: () -> Unit,
+  onNavigateGroups: () -> Unit,
+  onNavigateTutor: () -> Unit,
+  onNavigateProgress: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val selectedMode = StudyMode.fromKey(profile?.preferredStudyMode)
+  val totalCards = decks.sumOf { it.cardCount.toInt() }
+  val masteredCards = decks.sumOf { it.masteredCount.toInt() }
+  val dailyGoal = (profile?.dailyGoalMinutes ?: 30L).coerceAtLeast(1L)
+  val goalRatio = ((profile?.totalStudyMinutes ?: 0L).toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
+
+  LazyColumn(
+    modifier = modifier.fillMaxSize(),
+    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+    verticalArrangement = Arrangement.spacedBy(18.dp),
+  ) {
+    // Top App Greeting Row
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.School,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.secondary,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = profile?.gradeLevel ?: "Student Workspace",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.secondary,
+            )
+          }
+          Text(
+            text = "Hello, ${profile?.displayName?.split(" ")?.firstOrNull() ?: "Scholar"}",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          IconButton(
+            onClick = onEditProfile,
+            modifier = Modifier.testTag("edit_profile_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Tune,
+              contentDescription = stringResource(R.string.cd_edit_profile),
+            )
+          }
+          IconButton(
+            onClick = onSignOut,
+            modifier = Modifier.testTag("sign_out_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.Logout,
+              contentDescription = stringResource(R.string.cd_sign_out),
+            )
+          }
+        }
+      }
+    }
+
+    // Hero Pulse Card with Artwork & Progress Ring
+    item {
+      Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Box {
+          Image(
+            painter = painterResource(id = R.drawable.img_study_hero),
+            contentDescription = stringResource(R.string.cd_hero_banner),
+            contentScale = ContentScale.Crop,
+            alpha = 0.24f,
+            modifier = Modifier.matchParentSize(),
+          )
+          Box(
+            modifier =
+              Modifier.matchParentSize()
+                .background(
+                  Brush.horizontalGradient(
+                    listOf(
+                      MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                      MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                    )
+                  )
+                )
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+          ) {
+            StudyProgressRing(
+              progress = goalRatio,
+              centerLabel = "${(goalRatio * 100).toInt()}%",
+              ringColor = MaterialTheme.colorScheme.secondaryContainer,
+              trackColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f),
+            )
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.LocalFireDepartment,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.tertiaryContainer,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = "${profile?.streakDays ?: 1}-day streak",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.tertiaryContainer,
+                )
+              }
+              Text(
+                text = "${profile?.totalCardsReviewed ?: 0} cards · ${quizResults.size} quizzes",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onPrimary,
+              )
+              Text(
+                text = "Mastery: $masteredCards / $totalCards flashcards · Goal ${dailyGoal}m/day",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Choose How To Study Effectively + AI Personalized Plan
+    item {
+      Card(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(18.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Psychology,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+              )
+              Text(
+                text = "Choose How You Study",
+                style = MaterialTheme.typography.titleLarge,
+              )
+            }
+            IconButton(
+              onClick = onRefreshStudyPlan,
+              modifier = Modifier.testTag("refresh_study_plan_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = "Refresh AI study recommendations",
+              )
+            }
+          }
+
+          Text(
+            text = "Pick your preferred study method or let Gemini adapt a session using your ${profile?.gradeLevel ?: "class"} progress.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            StudyMode.entries.forEach { mode ->
+              FilterChip(
+                selected = selectedMode == mode,
+                onClick = { onSelectStudyMode(mode) },
+                label = { Text(mode.label) },
+                colors =
+                  FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  ),
+              )
+            }
+          }
+
+          when (studyPlanState) {
+            AsyncState.Idle -> {
+              OutlinedButton(
+                onClick = onRefreshStudyPlan,
+                modifier = Modifier.fillMaxWidth().testTag("generate_study_plan_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.AutoAwesome,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Analyze My Progress & Recommend Study Plan")
+              }
+            }
+            AsyncState.Loading -> {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                Text(
+                  "Tailoring study strategies to your subjects & weak topics...",
+                  style = MaterialTheme.typography.bodySmall,
+                )
+              }
+            }
+            is AsyncState.Error -> {
+              Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(12.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = studyPlanState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                  )
+                  OutlinedButton(onClick = onRefreshStudyPlan) { Text("Retry") }
+                }
+              }
+            }
+            is AsyncState.Success -> {
+              val plan = studyPlanState.data
+              Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Text(
+                    text = "AI Coach · Focus on ${plan.focusSubject}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  )
+                  Text(
+                    text = plan.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+              }
+
+              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                plan.recommendations.forEach { rec ->
+                  RecommendationActionCard(
+                    recommendation = rec,
+                    onClick = { onLaunchRecommendation(rec) },
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Quick Studio Actions Grid
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+          text = "Study Studio",
+          style = MaterialTheme.typography.titleLarge,
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          QuickStudioTile(
+            title = "Flashcards",
+            subtitle = "${decks.size} decks",
+            icon = Icons.Filled.Style,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            onClick = onNavigateCards,
+            modifier = Modifier.weight(1f).testTag("tile_flashcards"),
+          )
+          QuickStudioTile(
+            title = "Adaptive Quiz",
+            subtitle = "AI & weak topics",
+            icon = Icons.Filled.Quiz,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            onClick = onNavigateQuiz,
+            modifier = Modifier.weight(1f).testTag("tile_quiz"),
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          QuickStudioTile(
+            title = "Group Rooms",
+            subtitle = "Live study & timer",
+            icon = Icons.Filled.Groups,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            onClick = onNavigateGroups,
+            modifier = Modifier.weight(1f).testTag("tile_groups"),
+          )
+          QuickStudioTile(
+            title = "Progress & Analytics",
+            subtitle = "Trends & mastery",
+            icon = Icons.Filled.BarChart,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            onClick = onNavigateProgress,
+            modifier = Modifier.weight(1f).testTag("tile_progress"),
+          )
+        }
+      }
+    }
+
+    // Subject Mastery Overview
+    item {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Your Subjects", style = MaterialTheme.typography.titleLarge)
+          AssistChip(
+            onClick = onNavigateTutor,
+            label = { Text("Ask AI Tutor") },
+            leadingIcon = {
+              Icon(
+                Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            },
+          )
+        }
+        if (subjectSummaries.isEmpty()) {
+          Text(
+            text = "Add subjects in your profile to track mastery across your classes.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          subjectSummaries.forEach { summary ->
+            val masteryRatio =
+              if (summary.totalCards > 0) summary.masteredCards.toFloat() / summary.totalCards
+              else (summary.averageQuizPercent / 100f)
+            Card(
+              shape = MaterialTheme.shapes.medium,
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(summary.subject, style = MaterialTheme.typography.titleMedium)
+                  Text(
+                    text =
+                      if (summary.quizAttempts > 0) "Avg Quiz ${summary.averageQuizPercent}%"
+                      else "${summary.masteredCards}/${summary.totalCards} cards",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = MonoFontFamily,
+                    color = MaterialTheme.colorScheme.secondary,
+                  )
+                }
+                LinearProgressIndicator(
+                  progress = { masteryRatio.coerceIn(0f, 1f) },
+                  modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                  color = MaterialTheme.colorScheme.secondary,
+                  trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun StudyProgressRing(
+  progress: Float,
+  centerLabel: String,
+  ringColor: Color,
+  trackColor: Color,
+) {
+  Box(
+    modifier = Modifier.size(84.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val strokeWidth = 9.dp.toPx()
+      drawArc(
+        color = trackColor,
+        startAngle = 0f,
+        sweepAngle = 360f,
+        useCenter = false,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+      )
+      drawArc(
+        color = ringColor,
+        startAngle = -90f,
+        sweepAngle = 360f * progress.coerceIn(0.05f, 1f),
+        useCenter = false,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+      )
+    }
+    Text(
+      text = centerLabel,
+      style = MaterialTheme.typography.titleMedium,
+      fontFamily = MonoFontFamily,
+      fontWeight = FontWeight.Bold,
+      color = Color.White,
+    )
+  }
+}
+
+@Composable
+private fun RecommendationActionCard(
+  recommendation: StudyRecommendation,
+  onClick: () -> Unit,
+) {
+  Surface(
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+    modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
+  ) {
+    Row(
+      modifier = Modifier.padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(38.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(
+            text = "${recommendation.actionMinutes}m",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = MonoFontFamily,
+            color = MaterialTheme.colorScheme.onPrimary,
+          )
+        }
+      }
+      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+          text = "${recommendation.title} · ${recommendation.subjectFocus}",
+          style = MaterialTheme.typography.titleSmall,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = recommendation.reason,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+        contentDescription = "Launch study activity",
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    }
+  }
+}
+
+@Composable
+private fun QuickStudioTile(
+  title: String,
+  subtitle: String,
+  icon: ImageVector,
+  containerColor: Color,
+  contentColor: Color,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Card(
+    shape = MaterialTheme.shapes.medium,
+    colors = CardDefaults.cardColors(containerColor = containerColor),
+    modifier = modifier.clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
+  ) {
+    Column(
+      modifier = Modifier.padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = contentColor,
+        modifier = Modifier.size(26.dp),
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleMedium,
+          color = contentColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = contentColor.copy(alpha = 0.82f),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}

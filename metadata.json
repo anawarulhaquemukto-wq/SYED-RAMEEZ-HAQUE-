@@ -1,0 +1,6 @@
+{
+  "name": "StudyPulse",
+  "description": "Personalized student study companion with spaced-repetition flashcards, adaptive quizzes, progress analytics, collaborative group study sessions, and an AI tutor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
