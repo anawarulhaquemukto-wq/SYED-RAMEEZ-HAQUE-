@@ -19,8 +19,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppThemeMode
 import com.example.core.ThemePreferencesRepository
 import com.example.core.attemptAutoSignIn
-import com.example.core.authStateFlow
 import com.example.core.configureAppCheck
+import com.example.core.ensureFreshFirebaseTokens
+import com.example.core.idTokenFlow
 import com.example.ui.StudyPulseMain
 import com.example.ui.screens.AuthScreen
 import com.example.ui.theme.StudyPulseTheme
@@ -85,7 +86,7 @@ fun StudyPulseRoot(
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
   val auth = remember { Firebase.auth }
-  val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+  val currentUser by auth.idTokenFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
   LaunchedEffect(Unit) {
     if (auth.currentUser == null) {
@@ -96,6 +97,12 @@ fun StudyPulseRoot(
         onUnauthenticated = {},
         scope = scope,
       )
+    }
+  }
+
+  LaunchedEffect(currentUser?.uid) {
+    if (currentUser != null) {
+      ensureFreshFirebaseTokens(forceRefresh = false)
     }
   }
 

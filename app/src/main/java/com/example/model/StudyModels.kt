@@ -106,6 +106,29 @@ data class Flashcard(
 
 @Keep
 @IgnoreExtraProperties
+data class ReviewSchedule(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val deckId: String = "",
+  val cardId: String = "",
+  val subject: String = "",
+  val deckTitle: String = "",
+  val easeFactor: Double = 2.5,
+  val intervalDays: Long = 0L,
+  val intervalMinutes: Long = 1L,
+  val repetitions: Long = 0L,
+  val lapses: Long = 0L,
+  val lastQuality: Long = 2L,
+  val averagePerformance: Double = 0.0,
+  val totalReviews: Long = 0L,
+  val lastReviewedAtMillis: Long = 0L,
+  val nextReviewAtMillis: Long = 0L,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class QuizResult(
   @DocumentId val id: String = "",
   val userId: String = "",

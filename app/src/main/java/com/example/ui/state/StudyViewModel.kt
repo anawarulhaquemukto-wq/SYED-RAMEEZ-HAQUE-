@@ -18,6 +18,7 @@ import com.example.model.PersonalizedStudyPlan
 import com.example.model.QuizBankQuestion
 import com.example.model.QuizQuestion
 import com.example.model.QuizResult
+import com.example.model.ReviewSchedule
 import com.example.model.SharedFlashcard
 import com.example.model.StudyMode
 import com.example.model.StudySession
@@ -130,6 +131,9 @@ class StudyViewModel(
 
   val subjectStreaksState: StateFlow<UiState<List<SubjectStreak>>> =
     studyRepository.observeSubjectStreaks(currentUserId).toUiStateFlow(label = "subject streaks")
+
+  val reviewSchedulesState: StateFlow<UiState<List<ReviewSchedule>>> =
+    studyRepository.observeReviewSchedules(currentUserId).toUiStateFlow(label = "review schedules")
 
   private val _selectedDashboardSubject = MutableStateFlow(StreakDateUtils.ALL_SUBJECTS_FILTER)
   val selectedDashboardSubject: StateFlow<String> = _selectedDashboardSubject.asStateFlow()

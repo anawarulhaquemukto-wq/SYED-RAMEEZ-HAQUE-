@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.core.OperationType
+import com.example.core.SpacedRepetitionEngine
 import com.example.core.StreakDateUtils
 import com.example.core.handleFirestoreError
 import com.example.model.Flashcard
@@ -14,6 +15,7 @@ import com.example.model.GroupQuizResponse
 import com.example.model.QuizBankQuestion
 import com.example.model.QuizQuestion
 import com.example.model.QuizResult
+import com.example.model.ReviewSchedule
 import com.example.model.SharedFlashcard
 import com.example.model.StudyMode
 import com.example.model.StudySession
@@ -368,6 +370,24 @@ class StudyRepository(
     )
   }
 
+  fun observeReviewSchedules(userId: String): Flow<List<ReviewSchedule>> = flow {
+    val uid = requireUserId()
+    check(uid == userId)
+    val path = "users/$userId/reviewSchedules"
+    emitAll(
+      db.collection("users")
+        .document(userId)
+        .collection("reviewSchedules")
+        .snapshots()
+        .map { snap ->
+          snap
+            .toObjects(ReviewSchedule::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .sortedBy { it.nextReviewAtMillis }
+        }
+        .logFirestoreErrors(uid, OperationType.LIST, path)
+    )
+  }
+
   suspend fun createDeckWithCards(
     userId: String,
     title: String,
@@ -404,6 +424,7 @@ class StudyRepository(
       )
 
       val now = System.currentTimeMillis()
+      val schedulesCol = db.collection("users").document(uid).collection("reviewSchedules")
       for (draft in cleanCards) {
         val cardRef = deckRef.collection("cards").document()
         batch.set(
@@ -417,6 +438,28 @@ class StudyRepository(
             "masteryLevel" to 0L,
             "reviewCount" to 0L,
             "correctCount" to 0L,
+            "nextReviewAtMillis" to now,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        batch.set(
+          schedulesCol.document(cardRef.id),
+          mapOf(
+            "userId" to uid,
+            "deckId" to deckRef.id,
+            "cardId" to cardRef.id,
+            "subject" to cleanSubject,
+            "deckTitle" to cleanTitle,
+            "easeFactor" to 2.5,
+            "intervalDays" to 0L,
+            "intervalMinutes" to 1L,
+            "repetitions" to 0L,
+            "lapses" to 0L,
+            "lastQuality" to 2L,
+            "averagePerformance" to 0.0,
+            "totalReviews" to 0L,
+            "lastReviewedAtMillis" to 0L,
             "nextReviewAtMillis" to now,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
@@ -442,12 +485,19 @@ class StudyRepository(
   ): Result<Unit> {
     val deckRef = db.collection("users").document(userId).collection("decks").document(deckId)
     val cardRef = deckRef.collection("cards").document()
+    val scheduleRef = db.collection("users").document(userId).collection("reviewSchedules").document(cardRef.id)
     return try {
       val uid = requireUserId()
       check(uid == userId)
       val cleanFront = front.trim().take(400)
       val cleanBack = back.trim().take(800)
       require(cleanFront.isNotBlank() && cleanBack.isNotBlank()) { "Front and back are required." }
+
+      val deckSnap = deckRef.get().await()
+      val deckSubject =
+        deckSnap.getString("subject")?.trim()?.ifBlank { "General" }?.take(40) ?: "General"
+      val deckTitle = deckSnap.getString("title")?.trim()?.take(80) ?: ""
+      val now = System.currentTimeMillis()
 
       val batch = db.batch()
       batch.set(
@@ -461,7 +511,29 @@ class StudyRepository(
           "masteryLevel" to 0L,
           "reviewCount" to 0L,
           "correctCount" to 0L,
-          "nextReviewAtMillis" to System.currentTimeMillis(),
+          "nextReviewAtMillis" to now,
+          "createdAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        ),
+      )
+      batch.set(
+        scheduleRef,
+        mapOf(
+          "userId" to uid,
+          "deckId" to deckId,
+          "cardId" to cardRef.id,
+          "subject" to deckSubject,
+          "deckTitle" to deckTitle,
+          "easeFactor" to 2.5,
+          "intervalDays" to 0L,
+          "intervalMinutes" to 1L,
+          "repetitions" to 0L,
+          "lapses" to 0L,
+          "lastQuality" to 2L,
+          "averagePerformance" to 0.0,
+          "totalReviews" to 0L,
+          "lastReviewedAtMillis" to 0L,
+          "nextReviewAtMillis" to now,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
@@ -484,8 +556,8 @@ class StudyRepository(
   }
 
   /**
-   * Grades a flashcard using spaced repetition (quality: 0=Again, 1=Hard, 2=Good, 3=Easy)
-   * and updates deck + user review counters.
+   * Grades a flashcard using the SM-2 spaced-repetition algorithm (quality: 0=Again, 1=Hard,
+   * 2=Good, 3=Easy) and atomically persists the ReviewSchedule document, card, deck, and streak.
    */
   suspend fun recordCardReview(
     userId: String,
@@ -503,36 +575,32 @@ class StudyRepository(
         .document(card.id)
     val deckRef = db.collection("users").document(userId).collection("decks").document(deck.id)
     val userRef = db.collection("users").document(userId)
+    val scheduleRef = userRef.collection("reviewSchedules").document(card.id)
     return try {
       val uid = requireUserId()
       check(uid == userId)
 
-      val newMastery =
-        when (quality) {
-          0 -> 1L // Reset to Learning
-          1 -> (card.masteryLevel).coerceIn(1L, 4L)
-          2 -> (card.masteryLevel + 1L).coerceIn(2L, 5L)
-          else -> (card.masteryLevel + 2L).coerceIn(3L, 5L)
+      val scheduleSnap = scheduleRef.get().await()
+      val existingSchedule =
+        if (scheduleSnap.exists()) {
+          scheduleSnap.toObject(ReviewSchedule::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } else {
+          null
         }
-      val intervalMillis =
-        when (quality) {
-          0 -> 60_000L * 5L // 5 min
-          1 -> 60_000L * 60L * 6L // 6 hours
-          2 -> 86_400_000L * (1L shl (newMastery - 1).toInt().coerceAtMost(4)) // 1-16 days
-          else -> 86_400_000L * 4L * newMastery
-        }
-      val isCorrect = quality >= 2
-      val nextReviewAt = System.currentTimeMillis() + intervalMillis
+      val now = System.currentTimeMillis()
+      val sm2 = SpacedRepetitionEngine.computeNextReview(existingSchedule, card, quality, now)
+      val cleanSubject = deck.subject.trim().ifBlank { "General" }.take(40)
+      val cleanDeckTitle = deck.title.trim().take(80)
 
       val updatedMasteredCount =
         allDeckCards.count { c ->
-          val m = if (c.id == card.id) newMastery else c.masteryLevel
+          val m = if (c.id == card.id) sm2.masteryLevel else c.masteryLevel
           m >= 4L
         }.toLong()
 
       val totalCorrect =
         allDeckCards.sumOf { c ->
-          if (c.id == card.id) c.correctCount + (if (isCorrect) 1L else 0L) else c.correctCount
+          if (c.id == card.id) c.correctCount + (if (sm2.isCorrect) 1L else 0L) else c.correctCount
         }
       val totalReviews =
         allDeckCards.sumOf { c -> if (c.id == card.id) c.reviewCount + 1L else c.reviewCount }
@@ -550,13 +618,56 @@ class StudyRepository(
       batch.update(
         cardRef,
         mapOf(
-          "masteryLevel" to newMastery,
+          "masteryLevel" to sm2.masteryLevel,
           "reviewCount" to FieldValue.increment(1L),
-          "correctCount" to FieldValue.increment(if (isCorrect) 1L else 0L),
-          "nextReviewAtMillis" to nextReviewAt,
+          "correctCount" to FieldValue.increment(if (sm2.isCorrect) 1L else 0L),
+          "nextReviewAtMillis" to sm2.nextReviewAtMillis,
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       )
+      if (scheduleSnap.exists()) {
+        batch.update(
+          scheduleRef,
+          mapOf(
+            "subject" to cleanSubject,
+            "deckTitle" to cleanDeckTitle,
+            "easeFactor" to sm2.easeFactor,
+            "intervalDays" to sm2.intervalDays,
+            "intervalMinutes" to sm2.intervalMinutes,
+            "repetitions" to sm2.repetitions,
+            "lapses" to sm2.lapses,
+            "lastQuality" to sm2.lastQuality,
+            "averagePerformance" to sm2.averagePerformance,
+            "totalReviews" to sm2.totalReviews,
+            "lastReviewedAtMillis" to sm2.lastReviewedAtMillis,
+            "nextReviewAtMillis" to sm2.nextReviewAtMillis,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      } else {
+        batch.set(
+          scheduleRef,
+          mapOf(
+            "userId" to uid,
+            "deckId" to deck.id,
+            "cardId" to card.id,
+            "subject" to cleanSubject,
+            "deckTitle" to cleanDeckTitle,
+            "easeFactor" to sm2.easeFactor,
+            "intervalDays" to sm2.intervalDays,
+            "intervalMinutes" to sm2.intervalMinutes,
+            "repetitions" to sm2.repetitions,
+            "lapses" to sm2.lapses,
+            "lastQuality" to sm2.lastQuality,
+            "averagePerformance" to sm2.averagePerformance,
+            "totalReviews" to sm2.totalReviews,
+            "lastReviewedAtMillis" to sm2.lastReviewedAtMillis,
+            "nextReviewAtMillis" to sm2.nextReviewAtMillis,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
       batch.update(
         deckRef,
         mapOf(
@@ -585,7 +696,7 @@ class StudyRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, cardRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, scheduleRef.path)
       Result.failure(e)
     }
   }
@@ -596,8 +707,16 @@ class StudyRepository(
       val uid = requireUserId()
       check(uid == userId)
       val cards = deckRef.collection("cards").get().await()
+      val schedules =
+        db.collection("users")
+          .document(userId)
+          .collection("reviewSchedules")
+          .whereEqualTo("deckId", deckId)
+          .get()
+          .await()
       val batch = db.batch()
       cards.documents.forEach { batch.delete(it.reference) }
+      schedules.documents.forEach { batch.delete(it.reference) }
       batch.delete(deckRef)
       batch.commit().await()
       Result.success(Unit)

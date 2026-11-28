@@ -262,6 +262,36 @@
         "userId", "subject", "streakDays", "longestStreakDays", "lastStudyEpochDay",
         "todayStudyMinutes", "totalStudyMinutes", "recentStudyEpochDays", "createdAt", "updatedAt"
       ]
+    },
+    "ReviewSchedule": {
+      "title": "ReviewSchedule",
+      "description": "SM-2 spaced-repetition review schedule for a student's flashcard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deckId": { "type": "string" },
+        "cardId": { "type": "string" },
+        "subject": { "type": "string" },
+        "deckTitle": { "type": "string" },
+        "easeFactor": { "type": "number" },
+        "intervalDays": { "type": "integer" },
+        "intervalMinutes": { "type": "integer" },
+        "repetitions": { "type": "integer" },
+        "lapses": { "type": "integer" },
+        "lastQuality": { "type": "integer" },
+        "averagePerformance": { "type": "number" },
+        "totalReviews": { "type": "integer" },
+        "lastReviewedAtMillis": { "type": "integer" },
+        "nextReviewAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "deckId", "cardId", "subject", "deckTitle", "easeFactor",
+        "intervalDays", "intervalMinutes", "repetitions", "lapses", "lastQuality",
+        "averagePerformance", "totalReviews", "lastReviewedAtMillis",
+        "nextReviewAtMillis", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -292,6 +322,10 @@
     "/users/{userId}/subjectStreaks/{subjectKey}": {
       "schema": { "$ref": "#/entities/SubjectStreak" },
       "description": "Per-subject streak and daily minutes records for a student."
+    },
+    "/users/{userId}/reviewSchedules/{cardId}": {
+      "schema": { "$ref": "#/entities/ReviewSchedule" },
+      "description": "Spaced-repetition SM-2 scheduling state per flashcard."
     },
     "/studySessions/{sessionId}": {
       "schema": { "$ref": "#/entities/StudySession" },

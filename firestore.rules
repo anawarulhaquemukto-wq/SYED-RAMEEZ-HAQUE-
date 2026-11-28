@@ -187,6 +187,24 @@ service cloud.firestore {
              (data.recentStudyEpochDays.size() == 0 || data.recentStudyEpochDays[0] is int);
     }
 
+    function isValidReviewSchedule(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.deckId is string && isValidId(data.deckId) &&
+             data.cardId is string && isValidId(data.cardId) &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.deckTitle is string && data.deckTitle.size() <= 80 &&
+             data.easeFactor is number && data.easeFactor >= 1.3 && data.easeFactor <= 4.0 &&
+             data.intervalDays is int && data.intervalDays >= 0 && data.intervalDays <= 3650 &&
+             data.intervalMinutes is int && data.intervalMinutes >= 1 && data.intervalMinutes <= 5256000 &&
+             data.repetitions is int && data.repetitions >= 0 &&
+             data.lapses is int && data.lapses >= 0 &&
+             data.lastQuality is int && data.lastQuality >= 0 && data.lastQuality <= 3 &&
+             data.averagePerformance is number && data.averagePerformance >= 0.0 && data.averagePerformance <= 1.0 &&
+             data.totalReviews is int && data.totalReviews >= 0 &&
+             data.lastReviewedAtMillis is int && data.lastReviewedAtMillis >= 0 &&
+             data.nextReviewAtMillis is int && data.nextReviewAtMillis >= 0;
+    }
+
     // --- USER PROFILE & PERSONAL DATA ---
 
     match /users/{userId} {
@@ -411,6 +429,47 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(subjectKey);
+      }
+
+      match /reviewSchedules/{cardId} {
+        allow get: if isOwner(userId) && isValidId(cardId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().cardId == cardId &&
+                         incoming().keys().hasAll([
+                           'userId', 'deckId', 'cardId', 'subject', 'deckTitle', 'easeFactor',
+                           'intervalDays', 'intervalMinutes', 'repetitions', 'lapses', 'lastQuality',
+                           'averagePerformance', 'totalReviews', 'lastReviewedAtMillis',
+                           'nextReviewAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'deckId', 'cardId', 'subject', 'deckTitle', 'easeFactor',
+                           'intervalDays', 'intervalMinutes', 'repetitions', 'lapses', 'lastQuality',
+                           'averagePerformance', 'totalReviews', 'lastReviewedAtMillis',
+                           'nextReviewAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidReviewSchedule(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         isValidReviewSchedule(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().deckId == existing().deckId &&
+                         incoming().cardId == existing().cardId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'subject', 'deckTitle', 'easeFactor', 'intervalDays', 'intervalMinutes',
+                           'repetitions', 'lapses', 'lastQuality', 'averagePerformance',
+                           'totalReviews', 'lastReviewedAtMillis', 'nextReviewAtMillis', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(cardId);
       }
     }
 

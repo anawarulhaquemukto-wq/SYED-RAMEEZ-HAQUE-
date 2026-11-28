@@ -48,4 +48,7 @@
     <string name="tutor_status_typing">Typing…</string>
     <string name="cd_new_tutor_chat">Start a new chat</string>
     <string name="cd_stop_tutor_reply">Stop generating reply</string>
+    <string name="sr_queue_title">Spaced Repetition Queue</string>
+    <string name="sr_caught_up_title">All caught up for now</string>
+    <string name="sr_caught_up_subtitle">Your Firestore SM-2 schedule has no overdue cards in this deck. Practice all cards anytime.</string>
 </resources>

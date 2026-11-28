@@ -567,3 +567,97 @@ test("SubjectStreak: owner create/update/list succeed; cross-user & negative val
     bobDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").doc("mathematics").set(validSubjectStreak)
   );
 });
+
+// 7. Spaced-Repetition ReviewSchedule Collection Tests
+test("ReviewSchedule: owner create/list/SM-2 update succeed; invalid bounds & cross-user fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = pastDate(10000);
+  const nowMs = Date.now();
+
+  const validSchedule = {
+    userId: ALICE_UID,
+    deckId: "deck_bio_1",
+    cardId: "card_1",
+    subject: "Biology",
+    deckTitle: "Cell Structure",
+    easeFactor: 2.5,
+    intervalDays: 0,
+    intervalMinutes: 1,
+    repetitions: 0,
+    lapses: 0,
+    lastQuality: 2,
+    averagePerformance: 0.0,
+    totalReviews: 0,
+    lastReviewedAtMillis: 0,
+    nextReviewAtMillis: nowMs,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Owner create & list succeed
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_1").set(validSchedule)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").get()
+  );
+
+  // Partial SM-2 review update succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_1").update({
+      easeFactor: 2.6,
+      intervalDays: 4,
+      intervalMinutes: 5760,
+      repetitions: 1,
+      lapses: 0,
+      lastQuality: 3,
+      averagePerformance: 1.0,
+      totalReviews: 1,
+      lastReviewedAtMillis: nowMs,
+      nextReviewAtMillis: nowMs + 4 * 86400000,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Invalid easeFactor, quality, averagePerformance, or mismatched cardId fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_bad_ef").set({
+      ...validSchedule,
+      cardId: "card_bad_ef",
+      easeFactor: 0.9,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_bad_q").set({
+      ...validSchedule,
+      cardId: "card_bad_q",
+      lastQuality: 5,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_bad_perf").set({
+      ...validSchedule,
+      cardId: "card_bad_perf",
+      averagePerformance: 1.5,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_mismatch").set({
+      ...validSchedule,
+      cardId: "different_id",
+    })
+  );
+
+  // Cross-user read/write fails
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("reviewSchedules").doc("card_1").update({
+      repetitions: 99,
+      updatedAt: pastDate(100),
+    })
+  );
+});
+

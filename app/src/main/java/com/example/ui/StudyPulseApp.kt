@@ -165,6 +165,7 @@ fun StudyPulseMain(
   val selectedDashboardSubject by viewModel.selectedDashboardSubject.collectAsStateWithLifecycle()
   val filteredLiveStreak by viewModel.filteredLiveStreak.collectAsStateWithLifecycle()
   val isLoggingStreakPulse by viewModel.isLoggingStreakPulse.collectAsStateWithLifecycle()
+  val reviewSchedulesState by viewModel.reviewSchedulesState.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(snackbarMessage) {
@@ -356,6 +357,7 @@ fun StudyPulseMain(
               decksState = decksState,
               selectedDeckId = selectedDeckId,
               selectedDeckCardsState = selectedDeckCardsState,
+              reviewSchedules = (reviewSchedulesState as? UiState.Success)?.data.orEmpty(),
               isGeneratingDeck = isGeneratingDeck,
               isDarkTheme = isDarkTheme,
               onToggleTheme = onToggleTheme,

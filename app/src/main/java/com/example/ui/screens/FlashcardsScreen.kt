@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -50,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,14 +62,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.SpacedRepetitionEngine
 import com.example.model.Flashcard
 import com.example.model.FlashcardDeck
+import com.example.model.ReviewSchedule
 import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.state.UiState
 import com.example.ui.theme.MonoFontFamily
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,6 +82,7 @@ fun FlashcardsScreen(
   decksState: UiState<List<FlashcardDeck>>,
   selectedDeckId: String?,
   selectedDeckCardsState: UiState<List<Flashcard>>,
+  reviewSchedules: List<ReviewSchedule> = emptyList(),
   isGeneratingDeck: Boolean,
   isDarkTheme: Boolean = false,
   onToggleTheme: () -> Unit = {},
@@ -92,16 +100,35 @@ fun FlashcardsScreen(
   var showAiDialog by remember { mutableStateOf(false) }
   var showAddCardDialog by remember { mutableStateOf(false) }
   var isStudying by remember { mutableStateOf(false) }
+  var studyDueOnly by remember { mutableStateOf(true) }
 
   val decks = (decksState as? UiState.Success)?.data.orEmpty()
   val activeDeck = decks.firstOrNull { it.id == selectedDeckId }
   val activeCards = (selectedDeckCardsState as? UiState.Success)?.data.orEmpty()
 
+  val schedulesByCardId =
+    remember(reviewSchedules) { reviewSchedules.associateBy { it.cardId.ifBlank { it.id } } }
+  val schedulesByDeckId =
+    remember(reviewSchedules) { reviewSchedules.groupBy { it.deckId } }
+  val nowMillis = remember(reviewSchedules, activeCards, isStudying) { System.currentTimeMillis() }
+
   if (isStudying && activeDeck != null) {
     BackHandler { isStudying = false }
+    val sessionCards =
+      remember(activeDeck.id, studyDueOnly) {
+        val sorted = SpacedRepetitionEngine.sortCardsForReview(activeCards, schedulesByCardId, nowMillis)
+        if (studyDueOnly) {
+          sorted.filter { SpacedRepetitionEngine.isCardDue(schedulesByCardId[it.id], it, nowMillis) }
+            .ifEmpty { sorted }
+        } else {
+          sorted
+        }
+      }
     FlashcardStudyPlayer(
       deck = activeDeck,
-      cards = activeCards,
+      cards = sessionCards,
+      allDeckCards = activeCards,
+      schedulesByCardId = schedulesByCardId,
       isDarkTheme = isDarkTheme,
       onToggleTheme = onToggleTheme,
       onGradeCard = { card, quality -> onGradeCard(activeDeck, card, quality, activeCards) },
@@ -117,10 +144,14 @@ fun FlashcardsScreen(
     DeckDetailView(
       deck = activeDeck,
       cardsState = selectedDeckCardsState,
+      schedulesByCardId = schedulesByCardId,
       isDarkTheme = isDarkTheme,
       onToggleTheme = onToggleTheme,
       onBack = { onSelectDeck(null) },
-      onStartStudy = { isStudying = true },
+      onStartStudy = { dueOnly ->
+        studyDueOnly = dueOnly
+        isStudying = true
+      },
       onOpenAddCard = { showAddCardDialog = true },
       modifier = modifier,
     )
@@ -136,6 +167,23 @@ fun FlashcardsScreen(
     }
     return
   }
+
+  val totalDueCards =
+    remember(reviewSchedules, decks, nowMillis) {
+      val activeDeckIds = decks.map { it.id }.toSet()
+      val relevantSchedules = reviewSchedules.filter { it.deckId in activeDeckIds }
+      if (relevantSchedules.isNotEmpty()) {
+        relevantSchedules.count { it.totalReviews == 0L || it.nextReviewAtMillis <= nowMillis }
+      } else {
+        decks.sumOf { (it.cardCount - it.masteredCount).coerceAtLeast(0L).toInt() }
+      }
+    }
+  val avgRetentionPct =
+    remember(reviewSchedules) {
+      val reviewed = reviewSchedules.filter { it.totalReviews > 0L }
+      if (reviewed.isEmpty()) null
+      else ((reviewed.map { it.averagePerformance }.average()) * 100.0).toInt().coerceIn(0, 100)
+    }
 
   Column(modifier = modifier.fillMaxSize()) {
     LazyColumn(
@@ -153,7 +201,7 @@ fun FlashcardsScreen(
             Text("Flashcard Library", style = MaterialTheme.typography.headlineMedium)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-              text = "Spaced repetition schedules each card right before you forget it.",
+              text = "SM-2 spaced repetition schedules every review right before recall fades.",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -162,6 +210,57 @@ fun FlashcardsScreen(
             isDarkTheme = isDarkTheme,
             onToggle = onToggleTheme,
           )
+        }
+      }
+
+      if (decks.isNotEmpty()) {
+        item {
+          Card(
+            shape = MaterialTheme.shapes.large,
+            colors =
+              CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+              ),
+            modifier = Modifier.fillMaxWidth().testTag("spaced_repetition_queue_card"),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondary,
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Schedule,
+                  contentDescription = stringResource(R.string.sr_queue_title),
+                  tint = MaterialTheme.colorScheme.onSecondary,
+                  modifier = Modifier.padding(10.dp).size(22.dp),
+                )
+              }
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = stringResource(R.string.sr_queue_title),
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                  text =
+                    if (totalDueCards > 0) {
+                      "$totalDueCards card${if (totalDueCards == 1) "" else "s"} due now" +
+                        (avgRetentionPct?.let { " · $it% SM-2 retention" } ?: "")
+                    } else {
+                      "All scheduled cards up to date" +
+                        (avgRetentionPct?.let { " · $it% retention" } ?: "")
+                    },
+                  style = MaterialTheme.typography.bodySmall,
+                  fontFamily = MonoFontFamily,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
+            }
+          }
         }
       }
 
@@ -277,6 +376,13 @@ fun FlashcardsScreen(
               val ratio =
                 if (deck.cardCount > 0) (deck.masteredCount.toFloat() / deck.cardCount.toFloat())
                 else 0f
+              val deckSchedules = schedulesByDeckId[deck.id].orEmpty()
+              val deckDueCount =
+                if (deckSchedules.isNotEmpty()) {
+                  deckSchedules.count { it.totalReviews == 0L || it.nextReviewAtMillis <= nowMillis }
+                } else {
+                  (deck.cardCount - deck.masteredCount).coerceAtLeast(0L).toInt()
+                }
               Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -296,16 +402,39 @@ fun FlashcardsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
-                    Surface(
-                      shape = RoundedCornerShape(8.dp),
-                      color = MaterialTheme.colorScheme.primaryContainer,
+                    Row(
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalAlignment = Alignment.CenterVertically,
                     ) {
-                      Text(
-                        text = deck.subject,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                      )
+                      Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                      ) {
+                        Text(
+                          text = deck.subject,
+                          style = MaterialTheme.typography.labelMedium,
+                          color = MaterialTheme.colorScheme.onPrimaryContainer,
+                          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                      }
+                      if (deck.cardCount > 0L) {
+                        Surface(
+                          shape = RoundedCornerShape(8.dp),
+                          color =
+                            if (deckDueCount > 0) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                          Text(
+                            text = if (deckDueCount > 0) "$deckDueCount due" else "Caught up",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = MonoFontFamily,
+                            color =
+                              if (deckDueCount > 0) MaterialTheme.colorScheme.onTertiaryContainer
+                              else MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                          )
+                        }
+                      }
                     }
                     IconButton(onClick = { onDeleteDeck(deck.id) }) {
                       Icon(
@@ -382,14 +511,25 @@ fun FlashcardsScreen(
 private fun DeckDetailView(
   deck: FlashcardDeck,
   cardsState: UiState<List<Flashcard>>,
+  schedulesByCardId: Map<String, ReviewSchedule>,
   isDarkTheme: Boolean,
   onToggleTheme: () -> Unit,
   onBack: () -> Unit,
-  onStartStudy: () -> Unit,
+  onStartStudy: (dueOnly: Boolean) -> Unit,
   onOpenAddCard: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val cards = (cardsState as? UiState.Success)?.data.orEmpty()
+  val nowMillis = remember(cards, schedulesByCardId) { System.currentTimeMillis() }
+  val sortedCards =
+    remember(cards, schedulesByCardId, nowMillis) {
+      SpacedRepetitionEngine.sortCardsForReview(cards, schedulesByCardId, nowMillis)
+    }
+  val dueCount =
+    remember(sortedCards, schedulesByCardId, nowMillis) {
+      sortedCards.count { SpacedRepetitionEngine.isCardDue(schedulesByCardId[it.id], it, nowMillis) }
+    }
+
   LazyColumn(
     modifier = modifier.fillMaxSize(),
     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
@@ -413,19 +553,59 @@ private fun DeckDetailView(
         )
       }
     }
+
+    if (cards.isNotEmpty()) {
+      item {
+        Surface(
+          shape = MaterialTheme.shapes.medium,
+          color =
+            if (dueCount > 0) MaterialTheme.colorScheme.tertiaryContainer
+            else MaterialTheme.colorScheme.secondaryContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Schedule,
+              contentDescription = null,
+              tint =
+                if (dueCount > 0) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text =
+                if (dueCount > 0) {
+                  "$dueCount of ${cards.size} card${if (cards.size == 1) "" else "s"} due now in your SM-2 queue"
+                } else {
+                  stringResource(R.string.sr_caught_up_subtitle)
+                },
+              style = MaterialTheme.typography.bodySmall,
+              color =
+                if (dueCount > 0) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+          }
+        }
+      }
+    }
+
     item {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Button(
-          onClick = onStartStudy,
+          onClick = { onStartStudy(dueCount > 0) },
           enabled = cards.isNotEmpty(),
           modifier = Modifier.weight(1f).testTag("start_flashcard_study_button"),
         ) {
           Icon(Icons.Filled.PlayArrow, contentDescription = null)
           Spacer(modifier = Modifier.width(6.dp))
-          Text("Study (${cards.size})")
+          Text(if (dueCount > 0) "Review Due ($dueCount)" else "Practice All (${cards.size})")
         }
         OutlinedButton(
           onClick = onOpenAddCard,
@@ -436,7 +616,17 @@ private fun DeckDetailView(
           Text("Add Card")
         }
       }
+      if (dueCount in 1 until cards.size) {
+        Spacer(modifier = Modifier.height(6.dp))
+        OutlinedButton(
+          onClick = { onStartStudy(false) },
+          modifier = Modifier.fillMaxWidth().testTag("practice_all_cards_button"),
+        ) {
+          Text("Practice Full Deck (${cards.size} cards)")
+        }
+      }
     }
+
     when (cardsState) {
       UiState.Loading -> {
         item {
@@ -451,7 +641,7 @@ private fun DeckDetailView(
         }
       }
       is UiState.Success -> {
-        if (cards.isEmpty()) {
+        if (sortedCards.isEmpty()) {
           item {
             Text(
               "No cards in this deck yet. Tap Add Card to create your first question.",
@@ -460,7 +650,18 @@ private fun DeckDetailView(
             )
           }
         } else {
-          items(cards, key = { it.id }) { card ->
+          items(sortedCards, key = { it.id }) { card ->
+            val schedule = schedulesByCardId[card.id]
+            val dueStatus = SpacedRepetitionEngine.formatDueStatus(schedule, card, nowMillis)
+            val isDue = SpacedRepetitionEngine.isCardDue(schedule, card, nowMillis)
+            val easeFactor = schedule?.easeFactor ?: 2.5
+            val intervalText =
+              if (schedule != null && schedule.totalReviews > 0L) {
+                SpacedRepetitionEngine.formatInterval(schedule.intervalDays, schedule.intervalMinutes)
+              } else {
+                "New"
+              }
+
             Card(
               shape = MaterialTheme.shapes.medium,
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -473,17 +674,36 @@ private fun DeckDetailView(
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
+                  Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color =
+                      if (isDue) MaterialTheme.colorScheme.tertiaryContainer
+                      else MaterialTheme.colorScheme.surfaceVariant,
+                  ) {
+                    Text(
+                      text = dueStatus,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontFamily = MonoFontFamily,
+                      color =
+                        if (isDue) MaterialTheme.colorScheme.onTertiaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                  }
                   Text(
-                    text = "Mastery ${card.masteryLevel}/5",
+                    text =
+                      String.format(
+                        Locale.US,
+                        "EF %.2f · %s · M%d/5",
+                        easeFactor,
+                        intervalText,
+                        card.masteryLevel,
+                      ),
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = MaterialTheme.colorScheme.secondary,
-                  )
-                  Text(
-                    text = "${card.reviewCount} reviews",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
                 Text(card.front, style = MaterialTheme.typography.titleMedium)
@@ -505,6 +725,8 @@ private fun DeckDetailView(
 private fun FlashcardStudyPlayer(
   deck: FlashcardDeck,
   cards: List<Flashcard>,
+  allDeckCards: List<Flashcard>,
+  schedulesByCardId: Map<String, ReviewSchedule>,
   isDarkTheme: Boolean,
   onToggleTheme: () -> Unit,
   onGradeCard: (Flashcard, Int) -> Unit,
@@ -516,8 +738,13 @@ private fun FlashcardStudyPlayer(
   var flipped by remember { mutableStateOf(false) }
   var showHint by remember { mutableStateOf(false) }
   var completedCount by remember { mutableIntStateOf(0) }
+  var sessionAnchorMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-  val currentCard = cards.getOrNull(index)
+  val currentCard =
+    cards.getOrNull(index)?.let { queued ->
+      allDeckCards.firstOrNull { it.id == queued.id } ?: queued
+    }
+  val currentSchedule = currentCard?.let { schedulesByCardId[it.id] }
   val rotation by animateFloatAsState(
     targetValue = if (flipped) 180f else 0f,
     animationSpec = tween(durationMillis = 360),
@@ -579,7 +806,7 @@ private fun FlashcardStudyPlayer(
           Text("Session Complete!", style = MaterialTheme.typography.headlineMedium)
           Spacer(modifier = Modifier.height(8.dp))
           Text(
-            "You reviewed $completedCount flashcards in ${deck.title}. Your spaced-repetition intervals have been updated.",
+            "You reviewed $completedCount flashcards in ${deck.title}. Your SM-2 spaced-repetition schedules have been saved to Firestore.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
           )
@@ -592,6 +819,27 @@ private fun FlashcardStudyPlayer(
         progress = { (completedCount.toFloat() / cards.size.coerceAtLeast(1)).coerceIn(0f, 1f) },
         modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
       )
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val ef = currentSchedule?.easeFactor ?: 2.5
+        val reps = currentSchedule?.repetitions ?: 0L
+        Text(
+          text = String.format(Locale.US, "SM-2 · Ease %.2f · Streak %d", ef, reps),
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = MonoFontFamily,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text = SpacedRepetitionEngine.formatDueStatus(currentSchedule, currentCard, sessionAnchorMs),
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = MonoFontFamily,
+          color = MaterialTheme.colorScheme.secondary,
+        )
+      }
 
       Card(
         shape = MaterialTheme.shapes.extraLarge,
@@ -678,19 +926,31 @@ private fun FlashcardStudyPlayer(
               Triple(3, "Easy", MaterialTheme.colorScheme.primary),
             )
           gradeActions.forEach { (quality, label, color) ->
+            val preview =
+              remember(currentCard.id, currentSchedule?.totalReviews, quality) {
+                SpacedRepetitionEngine.previewIntervalLabel(currentSchedule, currentCard, quality)
+              }
             Button(
               onClick = {
                 onGradeCard(currentCard, quality)
                 completedCount++
                 flipped = false
                 showHint = false
+                sessionAnchorMs = System.currentTimeMillis()
                 if (index + 1 < cards.size) index++
               },
               colors = ButtonDefaults.buttonColors(containerColor = color),
-              modifier = Modifier.weight(1f).testTag("grade_card_$label"),
-              contentPadding = PaddingValues(vertical = 12.dp, horizontal = 4.dp),
+              modifier = Modifier.weight(1f).heightIn(min = 54.dp).testTag("grade_card_$label"),
+              contentPadding = PaddingValues(vertical = 8.dp, horizontal = 4.dp),
             ) {
-              Text(label, style = MaterialTheme.typography.labelMedium)
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                  text = preview,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontFamily = MonoFontFamily,
+                )
+              }
             }
           }
         }

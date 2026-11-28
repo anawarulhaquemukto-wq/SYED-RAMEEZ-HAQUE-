@@ -42,19 +42,123 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+private const val AUTH_TAG = "Auth"
+private const val TOKEN_MIN_VALIDITY_MILLIS = 300_000L
+
+data class FirebaseTokenSnapshot(
+  val isSignedIn: Boolean = false,
+  val uid: String? = null,
+  val authTokenExpirationMillis: Long = 0L,
+  val appCheckExpiresAtMillis: Long = 0L,
+  val lastSyncedAtMillis: Long = 0L,
+  val signInProvider: String? = null,
+)
+
+private val _firebaseTokenSnapshot = MutableStateFlow(FirebaseTokenSnapshot())
+val firebaseTokenSnapshot: StateFlow<FirebaseTokenSnapshot> = _firebaseTokenSnapshot.asStateFlow()
+
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
   val listener = FirebaseAuth.AuthStateListener { auth -> trySend(auth.currentUser) }
   addAuthStateListener(listener)
   awaitClose { removeAuthStateListener(listener) }
+}
+
+/**
+ * Emits updates on both Firebase Auth sign-in/out changes and automatic ID token rotations.
+ */
+fun FirebaseAuth.idTokenFlow(): Flow<FirebaseUser?> = callbackFlow {
+  val listener = FirebaseAuth.IdTokenListener { auth -> trySend(auth.currentUser) }
+  addIdTokenListener(listener)
+  awaitClose { removeIdTokenListener(listener) }
+}
+
+private fun normalizeEpochMillis(rawTimestamp: Long): Long {
+  if (rawTimestamp <= 0L) return 0L
+  return if (rawTimestamp > 1_000_000_000_000L) rawTimestamp else rawTimestamp * 1000L
+}
+
+/**
+ * Verifies and proactively refreshes the Firebase Auth ID token if it is expired or within
+ * [minValidityMillis] of expiring. Never logs raw token strings.
+ */
+suspend fun ensureFreshIdToken(
+  forceRefresh: Boolean = false,
+  minValidityMillis: Long = TOKEN_MIN_VALIDITY_MILLIS,
+): Result<String> {
+  val user = Firebase.auth.currentUser
+    ?: return Result.failure(IllegalStateException("No authenticated Firebase user."))
+  return try {
+    val now = System.currentTimeMillis()
+    val cached = user.getIdToken(forceRefresh).await()
+    val cachedToken = cached.token.orEmpty()
+    val cachedExpMs = normalizeEpochMillis(cached.expirationTimestamp)
+    val needsForcedRotation =
+      !forceRefresh && (cachedToken.isBlank() || (cachedExpMs in 1L..(now + minValidityMillis)))
+
+    val finalResult =
+      if (needsForcedRotation) {
+        user.getIdToken(true).await()
+      } else {
+        cached
+      }
+    val finalToken = finalResult.token.orEmpty()
+    if (finalToken.isBlank()) {
+      return Result.failure(IllegalStateException("Firebase Auth returned an empty ID token."))
+    }
+    val finalExpMs = normalizeEpochMillis(finalResult.expirationTimestamp)
+    _firebaseTokenSnapshot.value =
+      _firebaseTokenSnapshot.value.copy(
+        isSignedIn = true,
+        uid = user.uid,
+        authTokenExpirationMillis = finalExpMs,
+        lastSyncedAtMillis = System.currentTimeMillis(),
+        signInProvider = finalResult.signInProvider,
+      )
+    Result.success(finalToken)
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    Log.w(AUTH_TAG, "Failed to verify/refresh Firebase Auth ID token: ${e.localizedMessage}")
+    Result.failure(e)
+  }
+}
+
+/**
+ * Synchronizes both Firebase Auth ID token and Firebase App Check token freshness for reliable
+ * Firestore and Firebase AI Logic calls.
+ */
+suspend fun ensureFreshFirebaseTokens(forceRefresh: Boolean = false): FirebaseTokenSnapshot {
+  val user = Firebase.auth.currentUser
+  if (user == null) {
+    val empty = FirebaseTokenSnapshot()
+    _firebaseTokenSnapshot.value = empty
+    return empty
+  }
+  ensureFreshIdToken(forceRefresh = forceRefresh)
+  ensureFreshAppCheckToken(forceRefresh = forceRefresh)
+  val appCheckStatus = appCheckTokenStatus.value
+  val updated =
+    _firebaseTokenSnapshot.value.copy(
+      isSignedIn = true,
+      uid = user.uid,
+      appCheckExpiresAtMillis = appCheckStatus.expiresAtMillis,
+      lastSyncedAtMillis = System.currentTimeMillis(),
+    )
+  _firebaseTokenSnapshot.value = updated
+  return updated
 }
 
 fun attemptAutoSignIn(
@@ -65,6 +169,7 @@ fun attemptAutoSignIn(
   scope: CoroutineScope,
 ) {
   if (Firebase.auth.currentUser != null) {
+    scope.launch { ensureFreshFirebaseTokens(forceRefresh = false) }
     onAuthSuccess()
     return
   }
@@ -87,7 +192,12 @@ fun attemptAutoSignIn(
       val cred = credentialManager.getCredential(context, request).credential
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        if (token.isBlank()) {
+          onUnauthenticated()
+          return@launch
+        }
         Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        ensureFreshFirebaseTokens(forceRefresh = false)
         onAuthSuccess()
       } else {
         onUnauthenticated()
@@ -126,16 +236,21 @@ fun onGoogleSignInClicked(
         }
       if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+        if (token.isBlank()) {
+          onAuthError("Google Sign-In returned an empty identity token. Please try again.")
+          return@launch
+        }
         Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+        ensureFreshFirebaseTokens(forceRefresh = false)
         onAuthSuccess()
       } else {
         onAuthError("Unexpected credential type returned by Google Sign-In.")
       }
     } catch (e: GetCredentialCancellationException) {
-      Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+      Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
       onAuthCancelled()
     } catch (e: Exception) {
-      Log.e("Auth", "Google Sign-In failed", e)
+      Log.e(AUTH_TAG, "Google Sign-In failed", e)
       onAuthError(e.localizedMessage ?: "Sign in failed")
     }
   }
@@ -151,9 +266,10 @@ fun signOut(
       try {
         credentialManager.clearCredentialState(ClearCredentialStateRequest())
       } catch (e: Exception) {
-        Log.w("Auth", "Failed to clear credential state: ${e.message}")
+        Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
       } finally {
         Firebase.auth.signOut()
+        _firebaseTokenSnapshot.value = FirebaseTokenSnapshot()
         onSignOutComplete()
       }
     }
