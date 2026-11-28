@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.util.Log
+import com.example.core.ensureFreshAppCheckToken
 import com.example.model.FlashcardDeck
 import com.example.model.GeneratedFlashcardDraft
 import com.example.model.GeneratedQuiz
@@ -174,6 +175,32 @@ class AiTutorRepository {
     )
   }
 
+  private fun isAppCheckException(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }
+      .any { cause ->
+        val msg = cause.message.orEmpty().lowercase()
+        msg.contains("app check") ||
+          msg.contains("appcheck") ||
+          msg.contains("attestation") ||
+          msg.contains("403")
+      }
+
+  private suspend fun prepareAppCheck(forceRefresh: Boolean = false) {
+    ensureFreshAppCheckToken(forceRefresh = forceRefresh).onFailure { err ->
+      Log.w(TAG, "Pre-flight App Check check did not succeed yet: ${err.localizedMessage}")
+    }
+  }
+
+  private fun formatAiException(error: Exception): Exception {
+    if (isAppCheckException(error)) {
+      return IllegalStateException(
+        "Firebase App Check token is invalid. Try restarting StudyPulse from AI Studio or installing the latest signed APK.",
+        error,
+      )
+    }
+    return error
+  }
+
   private suspend fun collectStreamedJson(model: GenerativeModel, prompt: String, timeoutMs: Long): String {
     val buffer = StringBuilder()
     withTimeout(timeoutMs) {
@@ -189,12 +216,29 @@ class AiTutorRepository {
 
   private suspend fun generateStructuredJson(model: GenerativeModel, prompt: String, label: String): String =
     withContext(Dispatchers.IO) {
+      prepareAppCheck(forceRefresh = false)
       try {
         collectStreamedJson(model, prompt, FIRST_ATTEMPT_TIMEOUT_MS)
       } catch (firstTimeout: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         Log.w(TAG, "$label initial attempt timed out after ${FIRST_ATTEMPT_TIMEOUT_MS}ms; retrying once", firstTimeout)
         collectStreamedJson(model, prompt, RETRY_ATTEMPT_TIMEOUT_MS)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (isAppCheckException(e)) {
+          currentCoroutineContext().ensureActive()
+          Log.w(TAG, "$label hit App Check error; forcing token refresh and retrying once.", e)
+          prepareAppCheck(forceRefresh = true)
+          try {
+            collectStreamedJson(model, prompt, RETRY_ATTEMPT_TIMEOUT_MS)
+          } catch (retryErr: Exception) {
+            if (retryErr is CancellationException) throw retryErr
+            throw formatAiException(retryErr)
+          }
+        } else {
+          throw e
+        }
       }
     }
 
@@ -276,15 +320,34 @@ class AiTutorRepository {
           },
         ) + recentHistory
 
+      prepareAppCheck(forceRefresh = false)
       val chat = chatModel.startChat(history = chatHistory)
       val buffer = StringBuilder()
       try {
         withTimeout(AI_TIMEOUT_MS) {
-          chat.sendMessageStream(question).collect { chunk ->
-            val part = chunk.text.orEmpty()
-            if (part.isNotEmpty()) {
-              buffer.append(part)
-              emit(buffer.toString())
+          try {
+            chat.sendMessageStream(question).collect { chunk ->
+              val part = chunk.text.orEmpty()
+              if (part.isNotEmpty()) {
+                buffer.append(part)
+                emit(buffer.toString())
+              }
+            }
+          } catch (e: Exception) {
+            if (buffer.isEmpty() && isAppCheckException(e)) {
+              currentCoroutineContext().ensureActive()
+              Log.w(TAG, "Tutor stream hit App Check error; forcing token refresh and retrying once.", e)
+              prepareAppCheck(forceRefresh = true)
+              val retryChat = chatModel.startChat(history = chatHistory)
+              retryChat.sendMessageStream(question).collect { chunk ->
+                val part = chunk.text.orEmpty()
+                if (part.isNotEmpty()) {
+                  buffer.append(part)
+                  emit(buffer.toString())
+                }
+              }
+            } else {
+              throw e
             }
           }
         }
@@ -298,7 +361,7 @@ class AiTutorRepository {
         throw e
       } catch (e: Exception) {
         Log.e(TAG, "Tutor stream failed", e)
-        throw e
+        throw formatAiException(e)
       }
     }.flowOn(Dispatchers.IO)
 

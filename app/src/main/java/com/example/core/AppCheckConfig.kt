@@ -39,22 +39,28 @@ private object AppCheckStateHolder {
 
 val appCheckTokenStatus: StateFlow<AppCheckTokenStatus> = AppCheckStateHolder._status.asStateFlow()
 
+private fun isUsableAppCheckToken(token: String, expireTimeMillis: Long, nowMillis: Long): Boolean =
+  token.isNotBlank() && expireTimeMillis > nowMillis
+
 fun configureAppCheck(context: Context, intent: Intent?) {
   try {
     val appContext = context.applicationContext ?: context
-    if (FirebaseApp.getApps(appContext).isEmpty()) {
-      FirebaseApp.initializeApp(appContext)
-    }
+    val firebaseApp =
+      if (FirebaseApp.getApps(appContext).isEmpty()) {
+        FirebaseApp.initializeApp(appContext) ?: FirebaseApp.getInstance()
+      } else {
+        FirebaseApp.getInstance()
+      }
 
-    val appCheck = FirebaseAppCheck.getInstance()
-    appCheck.setTokenAutoRefreshEnabled(true)
+    val appCheck = FirebaseAppCheck.getInstance(firebaseApp)
+    var shouldForceExchange = false
 
-    var secretRotated = false
     synchronized(AppCheckStateHolder.lock) {
       if (BuildConfig.DEBUG) {
         val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()
+        var tokenUpdated = false
         if (!debugToken.isNullOrEmpty()) {
-          val persistenceKey = FirebaseApp.getInstance().persistenceKey
+          val persistenceKey = firebaseApp.persistenceKey
           val prefs =
             appContext.getSharedPreferences(
               "$DEBUG_STORE_PREFIX$persistenceKey",
@@ -62,26 +68,31 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
           val previousToken = prefs.getString(DEBUG_SECRET_KEY, null)
           if (previousToken != debugToken) {
+            // CRITICAL: synchronous commit() ensures DebugAppCheckProvider reads the exact token.
             prefs.edit().putString(DEBUG_SECRET_KEY, debugToken).commit()
-            secretRotated = previousToken != null
-            Log.d(TAG, "App Check debug secret configured successfully.")
+            tokenUpdated = true
+            Log.d(TAG, "App Check debug secret persisted synchronously.")
           }
         } else if (!AppCheckStateHolder.providerInstalled) {
-          Log.w(TAG, "No debug token found in Intent extra.")
+          Log.w(TAG, "No FIREBASE_APPCHECK_DEBUG_TOKEN found in launch Intent extra.")
         }
 
-        if (!AppCheckStateHolder.providerInstalled) {
+        val wasAlreadyInstalled = AppCheckStateHolder.providerInstalled
+        if (!wasAlreadyInstalled || tokenUpdated) {
           appCheck.installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
+          appCheck.setTokenAutoRefreshEnabled(true)
           AppCheckStateHolder.providerInstalled = true
+          shouldForceExchange = wasAlreadyInstalled && tokenUpdated
           Log.d(TAG, "DebugAppCheckProviderFactory installed with auto-refresh enabled.")
         }
       } else if (!AppCheckStateHolder.providerInstalled) {
         val resId =
           appContext.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", appContext.packageName)
         if (resId != 0) {
-          val siteKey = appContext.getString(resId)
+          val siteKey = appContext.getString(resId).trim()
           if (siteKey.isNotBlank()) {
             appCheck.installAppCheckProviderFactory(RecaptchaAppCheckProviderFactory.getInstance(siteKey))
+            appCheck.setTokenAutoRefreshEnabled(true)
             AppCheckStateHolder.providerInstalled = true
             Log.d(TAG, "RecaptchaAppCheckProviderFactory installed with auto-refresh enabled.")
           } else {
@@ -96,16 +107,21 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         appCheck.addAppCheckListener { token ->
           val now = System.currentTimeMillis()
           val expiresAt = token.expireTimeMillis
+          val valid = isUsableAppCheckToken(token.token, expiresAt, now)
           AppCheckStateHolder._status.value =
             AppCheckStateHolder._status.value.copy(
               isConfigured = AppCheckStateHolder.providerInstalled,
               isAutoRefreshEnabled = true,
-              hasValidToken = token.token.isNotBlank() && expiresAt > now,
+              hasValidToken = valid,
               expiresAtMillis = expiresAt,
               lastRefreshedAtMillis = now,
-              lastError = null,
+              lastError = if (valid) null else "App Check token is invalid or expired.",
             )
-          Log.d(TAG, "App Check token updated (expiresAt=$expiresAt).")
+          if (valid) {
+            Log.d(TAG, "App Check token refreshed (expiresAt=$expiresAt).")
+          } else {
+            Log.w(TAG, "App Check listener received unusable/expired token (expiresAt=$expiresAt).")
+          }
         }
         AppCheckStateHolder.listenerRegistered = true
       }
@@ -117,8 +133,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         )
     }
 
-    if (secretRotated) {
-      // Immediately request a fresh App Check token when a new debug token arrives on onNewIntent
+    if (shouldForceExchange) {
       appCheck.getAppCheckToken(true)
     }
   } catch (e: Exception) {
@@ -131,8 +146,8 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 }
 
 /**
- * Ensures a fresh Firebase App Check token is available, forcing rotation when the current
- * token is missing, expired, or within [minValidityMillis] of expiration.
+ * Ensures a valid, non-expired Firebase App Check token is available. Rejects dummy/0-expiry
+ * tokens returned by the SDK when backend attestation fails, forcing one refresh if needed.
  */
 suspend fun ensureFreshAppCheckToken(
   forceRefresh: Boolean = false,
@@ -142,10 +157,10 @@ suspend fun ensureFreshAppCheckToken(
     val appCheck = FirebaseAppCheck.getInstance()
     val now = System.currentTimeMillis()
     val currentResult = appCheck.getAppCheckToken(forceRefresh).await()
+    val currentUsable = isUsableAppCheckToken(currentResult.token, currentResult.expireTimeMillis, now)
     val needsRotation =
       !forceRefresh &&
-        (currentResult.token.isBlank() ||
-          currentResult.expireTimeMillis - now <= minValidityMillis)
+        (!currentUsable || (currentResult.expireTimeMillis - now <= minValidityMillis))
     val finalResult =
       if (needsRotation) {
         appCheck.getAppCheckToken(true).await()
@@ -153,22 +168,32 @@ suspend fun ensureFreshAppCheckToken(
         currentResult
       }
     val syncedAt = System.currentTimeMillis()
+    val finalValid = isUsableAppCheckToken(finalResult.token, finalResult.expireTimeMillis, syncedAt)
     AppCheckStateHolder._status.value =
       AppCheckStateHolder._status.value.copy(
-        isConfigured = true,
+        isConfigured = AppCheckStateHolder.providerInstalled,
         isAutoRefreshEnabled = true,
-        hasValidToken = finalResult.token.isNotBlank(),
+        hasValidToken = finalValid,
         expiresAtMillis = finalResult.expireTimeMillis,
         lastRefreshedAtMillis = syncedAt,
-        lastError = null,
+        lastError =
+          if (finalValid) null else "Firebase App Check token could not be verified by backend.",
       )
-    Result.success(finalResult.token)
+    if (!finalValid) {
+      val msg =
+        "Firebase App Check token is invalid. Verify your build is registered and launched with valid App Check credentials."
+      Log.w(TAG, "App Check token exchange produced an invalid/expired token (expiresAt=${finalResult.expireTimeMillis}).")
+      Result.failure(IllegalStateException(msg))
+    } else {
+      Result.success(finalResult.token)
+    }
   } catch (e: CancellationException) {
     throw e
   } catch (e: Exception) {
     Log.w(TAG, "Unable to refresh App Check token: ${e.localizedMessage}")
     AppCheckStateHolder._status.value =
       AppCheckStateHolder._status.value.copy(
+        hasValidToken = false,
         lastError = e.localizedMessage ?: "App Check token refresh failed",
       )
     Result.failure(e)
