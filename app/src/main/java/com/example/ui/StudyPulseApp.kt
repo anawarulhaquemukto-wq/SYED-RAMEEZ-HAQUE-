@@ -466,6 +466,7 @@ fun StudyPulseMain(
               onToggleTheme = onToggleTheme,
               onSelectSubjectContext = { viewModel.setTutorSubjectContext(it) },
               onSendQuestion = { viewModel.askTutor(it) },
+              onStopStreaming = { viewModel.stopTutorResponse() },
               onClearError = { viewModel.clearTutorError() },
               onRetryLastQuestion = { viewModel.retryLastTutorQuestion() },
               onClearChat = { viewModel.clearTutorChat() },
@@ -539,6 +540,7 @@ fun StudyPulseMain(
       tutorSheetDraft = ""
       viewModel.askTutor(question)
     },
+    onStopStreaming = { viewModel.stopTutorResponse() },
     onClearError = { viewModel.clearTutorError() },
     onRetryLastQuestion = { viewModel.retryLastTutorQuestion() },
     onClearChat = { viewModel.clearTutorChat() },

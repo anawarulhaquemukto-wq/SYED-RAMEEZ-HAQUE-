@@ -28,6 +28,7 @@ import com.example.model.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -1102,6 +1103,8 @@ class StudyViewModel(
 
   // --- AI TUTOR ---
 
+  private var activeTutorJob: Job? = null
+
   fun askTutor(question: String, subjectOverride: String? = null) {
     val cleanQuestion = question.trim()
     if (cleanQuestion.isBlank() || _streamingTutorText.value != null) return
@@ -1111,42 +1114,58 @@ class StudyViewModel(
       _tutorSubjectContext.value = subjectOverride
     }
 
-    viewModelScope.launch {
-      _tutorError.value = null
-      _streamingTutorText.value = ""
+    activeTutorJob?.cancel()
+    activeTutorJob =
+      viewModelScope.launch {
+        _tutorError.value = null
+        _streamingTutorText.value = ""
 
-      val history = (tutorMessagesState.value as? UiState.Success)?.data.orEmpty()
-      val profile = (profileState.value as? UiState.Success)?.data
-      val decks = (decksState.value as? UiState.Success)?.data.orEmpty()
-      val quizzes = (quizResultsState.value as? UiState.Success)?.data.orEmpty()
-      val studentContext =
-        aiRepository.buildStudentContextSummary(profile, decks, quizzes, subjectSummaries.value)
+        val history = (tutorMessagesState.value as? UiState.Success)?.data.orEmpty()
+        val profile = (profileState.value as? UiState.Success)?.data
+        val decks = (decksState.value as? UiState.Success)?.data.orEmpty()
+        val quizzes = (quizResultsState.value as? UiState.Success)?.data.orEmpty()
+        val studentContext =
+          aiRepository.buildStudentContextSummary(profile, decks, quizzes, subjectSummaries.value)
 
-      studyRepository.saveTutorMessage(currentUserId, "user", cleanQuestion, activeSubject)
+        studyRepository.saveTutorMessage(currentUserId, "user", cleanQuestion, activeSubject)
 
-      var finalReply = ""
-      try {
-        aiRepository
-          .streamTutorResponse(
-            question = cleanQuestion,
-            subjectContext = activeSubject,
-            studentContext = studentContext,
-            history = history,
-          )
-          .collect { partial ->
-            finalReply = partial
-            _streamingTutorText.value = partial
+        var finalReply = ""
+        try {
+          aiRepository
+            .streamTutorResponse(
+              question = cleanQuestion,
+              subjectContext = activeSubject,
+              studentContext = studentContext,
+              history = history,
+            )
+            .collect { partial ->
+              finalReply = partial
+              _streamingTutorText.value = partial
+            }
+          if (finalReply.isNotBlank()) {
+            studyRepository.saveTutorMessage(currentUserId, "model", finalReply, activeSubject)
           }
-        if (finalReply.isNotBlank()) {
-          studyRepository.saveTutorMessage(currentUserId, "model", finalReply, activeSubject)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.e(TAG, "Tutor request failed", e)
+          _tutorError.value = e.localizedMessage ?: "AI tutor failed to respond."
+        } finally {
+          _streamingTutorText.value = null
+          activeTutorJob = null
         }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.e(TAG, "Tutor request failed", e)
-        _tutorError.value = e.localizedMessage ?: "AI tutor failed to respond."
-      } finally {
-        _streamingTutorText.value = null
+      }
+  }
+
+  fun stopTutorResponse() {
+    val partial = _streamingTutorText.value?.trim().orEmpty()
+    val subject = _tutorSubjectContext.value
+    activeTutorJob?.cancel()
+    activeTutorJob = null
+    _streamingTutorText.value = null
+    if (partial.isNotBlank()) {
+      viewModelScope.launch {
+        studyRepository.saveTutorMessage(currentUserId, "model", partial, subject)
       }
     }
   }
@@ -1164,6 +1183,10 @@ class StudyViewModel(
   }
 
   fun clearTutorChat() {
+    activeTutorJob?.cancel()
+    activeTutorJob = null
+    _streamingTutorText.value = null
+    _tutorError.value = null
     viewModelScope.launch {
       studyRepository.clearTutorHistory(currentUserId).onFailure {
         _snackbarMessage.value = it.localizedMessage ?: "Could not clear chat."

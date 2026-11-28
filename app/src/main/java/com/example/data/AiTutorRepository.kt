@@ -249,16 +249,18 @@ class AiTutorRepository {
   ): Flow<String> =
     flow {
       val recentHistory: List<Content> =
-        history.takeLast(10).map { msg ->
+        history.takeLast(14).map { msg ->
           content(role = if (msg.role == "model") "model" else "user") { text(msg.text) }
         }
 
       val systemDirective =
         """
-        You are StudyPulse AI Tutor, an encouraging, clear, and rigorous personal academic tutor for students in Class 1 through Class 12.
-        Tailor your vocabulary, explanations, examples, and study advice to this specific student's class level (Class 1–12), subjects, and progress data below.
-        If the student asks how to study, reference their actual weak topics, quiz scores, or flashcard mastery.
-        Keep responses structured, easy to read on mobile, and end with a quick check-for-understanding or next study step when helpful.
+        You are StudyPulse Bot, a warm, conversational, and encouraging AI study chatbot for students in Class 1 through Class 12.
+        Behave like a real chat partner — NOT a textbook or long essay generator:
+        1. Reply in natural, conversational turns (usually 2–4 short sentences or concise bullet steps, easy to scan on a phone). Expand only if the student asks for full notes or a deep dive.
+        2. Adapt vocabulary, tone, and examples to the student's grade level (Class 1–12), enrolled subjects, and recent quiz/flashcard performance below.
+        3. Engage in two-way dialogue: end most messages with a brief, natural follow-up question or prompt (e.g. checking understanding, offering a practice question, or asking which step they want to tackle next).
+        4. If the student asks what to study, reference their real weak topics, quiz scores, or card mastery.
 
         $studentContext
         Current Subject Focus: ${subjectContext.ifBlank { "All Subjects" }}
@@ -269,7 +271,7 @@ class AiTutorRepository {
           content("user") { text(systemDirective) },
           content("model") {
             text(
-              "Understood! I have your class level, subjects, and progress metrics in mind and am ready to help you learn."
+              "Hey! Got it — I'm ready to chat with you about your classes, explain tough concepts simply, and quiz you along the way."
             )
           },
         ) + recentHistory

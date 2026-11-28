@@ -43,4 +43,9 @@
     <string name="dashboard_filter_label">Filter Streak &amp; Analytics</string>
     <string name="dashboard_analytics_title">Progress Analytics</string>
     <string name="dashboard_open_full_analytics">Full Analytics</string>
+    <string name="tutor_bot_name">StudyPulse Chatbot</string>
+    <string name="tutor_status_online">Online · Ready to chat</string>
+    <string name="tutor_status_typing">Typing…</string>
+    <string name="cd_new_tutor_chat">Start a new chat</string>
+    <string name="cd_stop_tutor_reply">Stop generating reply</string>
 </resources>
