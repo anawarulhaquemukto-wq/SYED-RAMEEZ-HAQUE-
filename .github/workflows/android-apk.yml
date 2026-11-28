@@ -1,4 +1,4 @@
-name: Build and Release Android APK
+name: Download StudyPulse APK
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish APK as a downloadable GitHub Release'
+        description: 'Publish StudyPulse.apk as a downloadable GitHub Release'
         required: false
         default: true
         type: boolean
@@ -54,13 +54,13 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build debug APK
+      - name: Build StudyPulse APK
         run: gradle :app:assembleDebug --no-daemon
 
       - name: Prepare downloadable APK files
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/StudyPulse-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/StudyPulse.apk
 
       - name: Build signed release APK (when signing secrets are configured)
         env:
@@ -77,10 +77,10 @@ jobs:
             echo "Release signing secrets not set; skipping release APK."
           fi
 
-      - name: Upload APK artifact
+      - name: Upload Downloadable StudyPulse Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StudyPulse-APK
+          name: Download-StudyPulse-APK
           path: dist/*.apk
           retention-days: 90
 
@@ -96,20 +96,26 @@ jobs:
           else
             echo "tag=latest" >> "$GITHUB_OUTPUT"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f latest "${GITHUB_SHA}"
+            git push -f origin latest
           fi
 
-      - name: Publish GitHub Release with APK
+      - name: Publish GitHub Release (Download StudyPulse)
         if: steps.release_meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
-          name: StudyPulse (${{ steps.release_meta.outputs.tag }})
+          name: Download StudyPulse (${{ steps.release_meta.outputs.tag }})
           body: |
-            Installable Android APK for **StudyPulse** (Class 1–12 AI Study App).
+            ## Download StudyPulse (Class 1–12 Android App)
+
+            Click **`StudyPulse.apk`** below under **Assets** to download the app onto your Android device.
 
             ### How to Install
-            1. Download `StudyPulse-debug.apk` (or `StudyPulse-release.apk` if available) from **Assets** below on your Android phone.
-            2. Open the downloaded `.apk` file and allow **Install unknown apps** if prompted.
+            1. Tap **`StudyPulse.apk`** below to download it.
+            2. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
           files: dist/*.apk
           draft: false
           prerelease: false

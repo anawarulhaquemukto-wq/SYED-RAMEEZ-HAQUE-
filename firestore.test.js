@@ -75,12 +75,25 @@ test("UserProfile: unauthenticated denied, owner create/update succeeds, cross-u
   await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).update({ displayName: "Hacked" }));
 
-  // Owner partial update succeeds
+  // Owner partial update succeeds including real-time streak tracking fields
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       preferredStudyMode: "quiz_drill",
       totalCardsReviewed: 5,
+      streakDays: 3,
+      longestStreakDays: 3,
+      lastStudyEpochDay: 20419,
+      todayStudyMinutes: 15,
+      recentStudyEpochDays: [20417, 20418, 20419],
       updatedAt: pastDate(500),
+    })
+  );
+
+  // Invalid negative streakDays fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      streakDays: -1,
+      updatedAt: pastDate(200),
     })
   );
 
@@ -329,6 +342,20 @@ test("StudySessions: create by 6-char code, join, filtered list, timer update, s
       .where("memberUids", "array-contains", ALICE_UID).get()
   );
 
+  // Bob posts a shared study note and shared flashcard
+  await assertSucceeds(
+    bobDb.collection("studySessions").doc(sessionCode).collection("messages").doc("note_1").set({
+      sessionId: sessionCode,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Key summary: Light reactions occur in thylakoids; Calvin cycle in stroma.",
+      kind: "note",
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: pastDate(1100),
+      updatedAt: pastDate(1100),
+    })
+  );
+
   await assertSucceeds(
     aliceDb.collection("studySessions").doc(sessionCode).collection("sharedCards").doc("sc_1").set({
       sessionId: sessionCode,
@@ -340,6 +367,67 @@ test("StudySessions: create by 6-char code, join, filtered list, timer update, s
       memberUids: [ALICE_UID, BOB_UID],
       createdAt: pastDate(1000),
       updatedAt: pastDate(1000),
+    })
+  );
+
+  // Alice creates a collaborative quiz challenge; Bob answers; Charlie (non-member) is blocked
+  await assertSucceeds(
+    aliceDb.collection("studySessions").doc(sessionCode).collection("quizChallenges").doc("qc_1").set({
+      sessionId: sessionCode,
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      subject: "Biology",
+      topic: "Photosynthesis",
+      question: "Where does the Calvin cycle take place?",
+      options: ["Stroma", "Thylakoid lumen", "Cristae", "Cytoplasm"],
+      correctIndex: 0,
+      explanation: "The Calvin cycle fixes carbon in the chloroplast stroma.",
+      difficulty: 2,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: pastDate(900),
+      updatedAt: pastDate(900),
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("studySessions").doc(sessionCode).collection("quizResponses").doc("qc_1_bob").set({
+      sessionId: sessionCode,
+      challengeId: "qc_1",
+      responderId: BOB_UID,
+      responderName: "Bob",
+      selectedIndex: 0,
+      isCorrect: true,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: pastDate(800),
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Spoofed responderId or non-member response fails
+  await assertFails(
+    charlieDb.collection("studySessions").doc(sessionCode).collection("quizResponses").doc("qc_1_charlie").set({
+      sessionId: sessionCode,
+      challengeId: "qc_1",
+      responderId: CHARLIE_UID,
+      responderName: "Charlie",
+      selectedIndex: 0,
+      isCorrect: true,
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      createdAt: pastDate(700),
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    bobDb.collection("studySessions").doc(sessionCode).collection("quizResponses").doc("qc_1_spoof").set({
+      sessionId: sessionCode,
+      challengeId: "qc_1",
+      responderId: ALICE_UID,
+      responderName: "Alice",
+      selectedIndex: 2,
+      isCorrect: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdAt: pastDate(700),
+      updatedAt: pastDate(700),
     })
   );
 

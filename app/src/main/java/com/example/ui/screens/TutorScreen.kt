@@ -29,6 +29,7 @@ import com.example.R
 import com.example.model.TutorMessage
 import com.example.model.UserProfile
 import com.example.ui.components.AiTutorChatComponent
+import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.state.UiState
 
 @Composable
@@ -38,6 +39,8 @@ fun TutorScreen(
   messagesState: UiState<List<TutorMessage>>,
   streamingText: String?,
   tutorError: String?,
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onSelectSubjectContext: (String) -> Unit,
   onSendQuestion: (String) -> Unit,
   onClearError: () -> Unit,
@@ -78,12 +81,21 @@ fun TutorScreen(
             )
           }
         }
-        if (messages.isNotEmpty()) {
-          IconButton(
-            onClick = onClearChat,
-            modifier = Modifier.size(48.dp).testTag("clear_tutor_chat_button"),
-          ) {
-            Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear tutor conversation")
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          ThemeToggleIconButton(
+            isDarkTheme = isDarkTheme,
+            onToggle = onToggleTheme,
+          )
+          if (messages.isNotEmpty()) {
+            IconButton(
+              onClick = onClearChat,
+              modifier = Modifier.size(48.dp).testTag("clear_tutor_chat_button"),
+            ) {
+              Icon(Icons.Filled.DeleteSweep, contentDescription = "Clear tutor conversation")
+            }
           }
         }
       }

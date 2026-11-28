@@ -49,10 +49,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.GoogleSignInButton
+import com.example.ui.components.ThemeToggleIconButton
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onAuthSuccess: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -84,35 +87,46 @@ fun AuthScreen(
       verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
       Row(
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(44.dp),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier.weight(1f),
         ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Filled.AutoAwesome,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.tertiaryContainer,
-              modifier = Modifier.size(24.dp),
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(44.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.size(24.dp),
+              )
+            }
+          }
+          Column {
+            Text(
+              text = stringResource(R.string.app_name),
+              style = MaterialTheme.typography.titleLarge,
+              color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+              text = "Personalized Student Studio",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
         }
-        Column {
-          Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          Text(
-            text = "Personalized Student Studio",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
+        ThemeToggleIconButton(
+          isDarkTheme = isDarkTheme,
+          onToggle = onToggleTheme,
+        )
       }
 
       Card(

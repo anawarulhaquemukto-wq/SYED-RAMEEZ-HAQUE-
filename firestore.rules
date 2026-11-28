@@ -41,7 +41,11 @@ service cloud.firestore {
              data.totalCardsReviewed is int && data.totalCardsReviewed >= 0 &&
              data.totalQuizzesCompleted is int && data.totalQuizzesCompleted >= 0 &&
              data.totalStudyMinutes is int && data.totalStudyMinutes >= 0 &&
-             data.streakDays is int && data.streakDays >= 0;
+             data.streakDays is int && data.streakDays >= 0 &&
+             (!('longestStreakDays' in data) || (data.longestStreakDays is int && data.longestStreakDays >= 0)) &&
+             (!('lastStudyEpochDay' in data) || (data.lastStudyEpochDay is int && data.lastStudyEpochDay >= 0)) &&
+             (!('todayStudyMinutes' in data) || (data.todayStudyMinutes is int && data.todayStudyMinutes >= 0)) &&
+             (!('recentStudyEpochDays' in data) || (data.recentStudyEpochDays is list && data.recentStudyEpochDays.size() <= 14 && (data.recentStudyEpochDays.size() == 0 || data.recentStudyEpochDays[0] is int)));
     }
 
     function isValidDeck(data) {
@@ -144,6 +148,33 @@ service cloud.firestore {
              data.memberUids[0] is string;
     }
 
+    function isValidGroupQuizChallenge(data) {
+      return data.sessionId is string && isValidId(data.sessionId) &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80 &&
+             data.question is string && data.question.size() >= 3 && data.question.size() <= 600 &&
+             data.options is list && data.options.size() >= 2 && data.options.size() <= 4 &&
+             data.options[0] is string && data.options[1] is string &&
+             data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex < data.options.size() &&
+             data.explanation is string && data.explanation.size() >= 1 && data.explanation.size() <= 800 &&
+             data.difficulty is int && data.difficulty >= 1 && data.difficulty <= 3 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string;
+    }
+
+    function isValidGroupQuizResponse(data) {
+      return data.sessionId is string && isValidId(data.sessionId) &&
+             data.challengeId is string && isValidId(data.challengeId) &&
+             data.responderId is string && data.responderId.size() >= 1 && data.responderId.size() <= 128 &&
+             data.responderName is string && data.responderName.size() >= 1 && data.responderName.size() <= 60 &&
+             data.selectedIndex is int && data.selectedIndex >= 0 && data.selectedIndex <= 3 &&
+             data.isCorrect is bool &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.memberUids[0] is string;
+    }
+
     // --- USER PROFILE & PERSONAL DATA ---
 
     match /users/{userId} {
@@ -161,7 +192,9 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'gradeLevel', 'subjects', 'preferredStudyMode',
                          'dailyGoalMinutes', 'totalCardsReviewed', 'totalQuizzesCompleted',
-                         'totalStudyMinutes', 'streakDays', 'createdAt', 'updatedAt'
+                         'totalStudyMinutes', 'streakDays', 'longestStreakDays',
+                         'lastStudyEpochDay', 'todayStudyMinutes', 'recentStudyEpochDays',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
@@ -176,7 +209,9 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'gradeLevel', 'subjects', 'preferredStudyMode',
                          'dailyGoalMinutes', 'totalCardsReviewed', 'totalQuizzesCompleted',
-                         'totalStudyMinutes', 'streakDays', 'updatedAt'
+                         'totalStudyMinutes', 'streakDays', 'longestStreakDays',
+                         'lastStudyEpochDay', 'todayStudyMinutes', 'recentStudyEpochDays',
+                         'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(userId);
@@ -479,6 +514,95 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(cardId) &&
                          resource.data.authorId == request.auth.uid;
+      }
+
+      match /quizChallenges/{challengeId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(challengeId) &&
+                      request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && isValidId(sessionId) &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(challengeId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().sessionId == sessionId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'sessionId', 'authorId', 'authorName', 'subject', 'topic', 'question',
+                           'options', 'correctIndex', 'explanation', 'difficulty', 'memberUids',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'sessionId', 'authorId', 'authorName', 'subject', 'topic', 'question',
+                           'options', 'correctIndex', 'explanation', 'difficulty', 'memberUids',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidGroupQuizChallenge(incoming()) &&
+                         exists(/databases/$(database)/documents/studySessions/$(sessionId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(challengeId) &&
+                         isValidGroupQuizChallenge(incoming()) &&
+                         incoming().sessionId == existing().sessionId &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().memberUids.hasAll(existing().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(challengeId) &&
+                         resource.data.authorId == request.auth.uid;
+      }
+
+      match /quizResponses/{responseId} {
+        allow get: if isSignedIn() && isValidId(sessionId) && isValidId(responseId) &&
+                      request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && isValidId(sessionId) &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(responseId) &&
+                         incoming().responderId == request.auth.uid &&
+                         incoming().sessionId == sessionId &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll([
+                           'sessionId', 'challengeId', 'responderId', 'responderName',
+                           'selectedIndex', 'isCorrect', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'sessionId', 'challengeId', 'responderId', 'responderName',
+                           'selectedIndex', 'isCorrect', 'memberUids', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidGroupQuizResponse(incoming()) &&
+                         exists(/databases/$(database)/documents/studySessions/$(sessionId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(sessionId) &&
+                         isValidId(responseId) &&
+                         isValidGroupQuizResponse(incoming()) &&
+                         incoming().sessionId == existing().sessionId &&
+                         incoming().challengeId == existing().challengeId &&
+                         incoming().responderId == existing().responderId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().memberUids.hasAll(existing().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         request.auth.uid in get(/databases/$(database)/documents/studySessions/$(sessionId)).data.memberUids;
+
+        allow delete: if isSignedIn() && isValidId(sessionId) && isValidId(responseId) &&
+                         resource.data.responderId == request.auth.uid;
       }
     }
   }

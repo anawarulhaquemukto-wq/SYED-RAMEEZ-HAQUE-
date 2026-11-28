@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MeetingRoom
@@ -60,16 +62,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.GroupMessage
+import com.example.model.GroupQuizChallenge
+import com.example.model.GroupQuizResponse
 import com.example.model.SharedFlashcard
 import com.example.model.StudySession
+import com.example.ui.components.GroupQuizChallengeTab
+import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.state.UiState
 import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.delay
@@ -83,12 +91,20 @@ fun GroupStudyScreen(
   activeSessionState: UiState<StudySession?>,
   groupMessagesState: UiState<List<GroupMessage>>,
   sharedCardsState: UiState<List<SharedFlashcard>>,
+  groupQuizChallengesState: UiState<List<GroupQuizChallenge>>,
+  groupQuizResponsesState: UiState<List<GroupQuizResponse>>,
+  isGeneratingGroupQuiz: Boolean,
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onOpenSession: (String?) -> Unit,
   onCreateSession: (title: String, subject: String, goal: String, minutes: Long, deckTitle: String) -> Unit,
   onJoinSession: (code: String) -> Unit,
   onToggleTimer: (StudySession, Boolean) -> Unit,
   onSendMessage: (StudySession, String, String) -> Unit,
   onShareCard: (StudySession, String, String) -> Unit,
+  onGenerateAiChallenge: (StudySession, String) -> Unit,
+  onPostManualChallenge: (StudySession, String, String, List<String>, Int, String, Int) -> Unit,
+  onSubmitChallengeAnswer: (StudySession, GroupQuizChallenge, Int) -> Unit,
   onEndSession: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -103,10 +119,22 @@ fun GroupStudyScreen(
       session = activeSession,
       messagesState = groupMessagesState,
       sharedCardsState = sharedCardsState,
+      challengesState = groupQuizChallengesState,
+      responsesState = groupQuizResponsesState,
+      isGeneratingQuiz = isGeneratingGroupQuiz,
+      isDarkTheme = isDarkTheme,
+      onToggleTheme = onToggleTheme,
       onBack = { onOpenSession(null) },
       onToggleTimer = { start -> onToggleTimer(activeSession, start) },
       onSendMessage = { text, kind -> onSendMessage(activeSession, text, kind) },
       onShareCard = { front, back -> onShareCard(activeSession, front, back) },
+      onGenerateAiChallenge = { topic -> onGenerateAiChallenge(activeSession, topic) },
+      onPostManualChallenge = { topic, q, opts, correctIdx, exp, diff ->
+        onPostManualChallenge(activeSession, topic, q, opts, correctIdx, exp, diff)
+      },
+      onSubmitChallengeAnswer = { challenge, idx ->
+        onSubmitChallengeAnswer(activeSession, challenge, idx)
+      },
       onEndSession = { onEndSession(activeSession.id) },
       modifier = modifier,
     )
@@ -119,13 +147,25 @@ fun GroupStudyScreen(
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     item {
-      Text("Group Study Rooms", style = MaterialTheme.typography.headlineMedium)
-      Spacer(modifier = Modifier.height(4.dp))
-      Text(
-        text = "Study together with a synchronized focus timer, live notes, and shared flashcards.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text("Study Groups", style = MaterialTheme.typography.headlineMedium)
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = "Join collaborative sessions to share study notes, solve quiz challenges together, and run synchronized focus timers.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        ThemeToggleIconButton(
+          isDarkTheme = isDarkTheme,
+          onToggle = onToggleTheme,
+        )
+      }
     }
 
     item {
@@ -317,16 +357,27 @@ private fun LiveStudyRoomView(
   session: StudySession,
   messagesState: UiState<List<GroupMessage>>,
   sharedCardsState: UiState<List<SharedFlashcard>>,
+  challengesState: UiState<List<GroupQuizChallenge>>,
+  responsesState: UiState<List<GroupQuizResponse>>,
+  isGeneratingQuiz: Boolean,
+  isDarkTheme: Boolean,
+  onToggleTheme: () -> Unit,
   onBack: () -> Unit,
   onToggleTimer: (Boolean) -> Unit,
   onSendMessage: (String, String) -> Unit,
   onShareCard: (String, String) -> Unit,
+  onGenerateAiChallenge: (String) -> Unit,
+  onPostManualChallenge: (String, String, List<String>, Int, String, Int) -> Unit,
+  onSubmitChallengeAnswer: (GroupQuizChallenge, Int) -> Unit,
   onEndSession: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var selectedTab by remember { mutableIntStateOf(0) }
   var messageText by remember { mutableStateOf("") }
+  var composeKind by remember { mutableStateOf("note") }
+  var messageFilter by remember { mutableStateOf("all") }
   var showShareCardDialog by remember { mutableStateOf(false) }
+  val clipboardManager = LocalClipboardManager.current
 
   var remainingSeconds by remember(session.timerDurationMinutes, session.timerRunning, session.timerStartedAtMillis) {
     mutableLongStateOf(session.timerDurationMinutes * 60L)
@@ -373,22 +424,47 @@ private fun LiveStudyRoomView(
             }
             Column {
               Text(session.title, style = MaterialTheme.typography.titleMedium)
-              Text(
-                text = "Code: ${session.joinCode} · ${session.subject}",
-                style = MaterialTheme.typography.labelMedium,
-                fontFamily = MonoFontFamily,
-                color = MaterialTheme.colorScheme.secondary,
-              )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Text(
+                  text = "Code: ${session.joinCode} · ${session.subject}",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontFamily = MonoFontFamily,
+                  color = MaterialTheme.colorScheme.secondary,
+                )
+                IconButton(
+                  onClick = { clipboardManager.setText(AnnotatedString(session.joinCode)) },
+                  modifier = Modifier.size(28.dp).testTag("copy_room_code_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.ContentCopy,
+                    contentDescription = "Copy room code",
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.secondary,
+                  )
+                }
+              }
             }
           }
-          if (isHost && isActive) {
-            TextButton(
-              onClick = onEndSession,
-              colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-              Icon(Icons.Filled.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(4.dp))
-              Text("End")
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            ThemeToggleIconButton(
+              isDarkTheme = isDarkTheme,
+              onToggle = onToggleTheme,
+            )
+            if (isHost && isActive) {
+              TextButton(
+                onClick = onEndSession,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+              ) {
+                Icon(Icons.Filled.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("End")
+              }
             }
           }
         }
@@ -464,156 +540,313 @@ private fun LiveStudyRoomView(
         }
 
         TabRow(selectedTabIndex = selectedTab) {
-          Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Chat & Notes") })
-          Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Shared Cards") })
+          Tab(
+            selected = selectedTab == 0,
+            onClick = { selectedTab = 0 },
+            text = { Text("Notes & Chat") },
+            modifier = Modifier.testTag("group_tab_notes"),
+          )
+          Tab(
+            selected = selectedTab == 1,
+            onClick = { selectedTab = 1 },
+            text = { Text("Quiz Challenge") },
+            modifier = Modifier.testTag("group_tab_quiz"),
+          )
+          Tab(
+            selected = selectedTab == 2,
+            onClick = { selectedTab = 2 },
+            text = { Text("Shared Cards") },
+            modifier = Modifier.testTag("group_tab_cards"),
+          )
         }
       }
     }
 
-    if (selectedTab == 0) {
-      val msgs = (messagesState as? UiState.Success)?.data.orEmpty()
-      LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        items(msgs, key = { it.id }) { msg ->
-          val isMine = msg.senderId == currentUserId
-          val isSystem = msg.kind == "system"
-          if (isSystem) {
-            Text(
-              text = msg.text,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              textAlign = TextAlign.Center,
-              modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            )
-          } else {
-            Column(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-            ) {
-              Text(
-                text = msg.senderName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Spacer(modifier = Modifier.height(2.dp))
-              Surface(
-                shape = MaterialTheme.shapes.medium,
-                color =
-                  if (isMine) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-              ) {
-                Text(
-                  text = msg.text,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color =
-                    if (isMine) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-              }
+    when (selectedTab) {
+      0 -> {
+        val allMsgs = (messagesState as? UiState.Success)?.data.orEmpty()
+        val filteredMsgs =
+          remember(allMsgs, messageFilter) {
+            when (messageFilter) {
+              "note" -> allMsgs.filter { it.kind == "note" }
+              "chat" -> allMsgs.filter { it.kind == "chat" }
+              else -> allMsgs
             }
           }
-        }
-      }
 
-      if (isActive) {
+        // Filter bar for Notes vs Chat
         Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          OutlinedTextField(
-            value = messageText,
-            onValueChange = { messageText = it },
-            placeholder = { Text("Share a note or question...") },
-            singleLine = true,
-            modifier = Modifier.weight(1f).testTag("group_message_input"),
+          FilterChip(
+            selected = messageFilter == "all",
+            onClick = { messageFilter = "all" },
+            label = { Text("All (${allMsgs.size})") },
           )
-          IconButton(
-            onClick = {
-              if (messageText.isNotBlank()) {
-                onSendMessage(messageText, "chat")
-                messageText = ""
-              }
+          FilterChip(
+            selected = messageFilter == "note",
+            onClick = { messageFilter = "note" },
+            label = { Text("Study Notes (${allMsgs.count { it.kind == "note" }})") },
+            leadingIcon = {
+              Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
             },
-            modifier = Modifier.testTag("send_group_message_button"),
-          ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send group message")
-          }
+            modifier = Modifier.testTag("filter_group_notes_chip"),
+          )
+          FilterChip(
+            selected = messageFilter == "chat",
+            onClick = { messageFilter = "chat" },
+            label = { Text("Chat") },
+          )
         }
-      }
-    } else {
-      val sharedCards = (sharedCardsState as? UiState.Success)?.data.orEmpty()
-      LazyColumn(
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        if (isActive) {
-          item {
-            Button(
-              onClick = { showShareCardDialog = true },
-              modifier = Modifier.fillMaxWidth().testTag("share_card_in_group_button"),
-            ) {
-              Icon(Icons.Filled.Add, contentDescription = null)
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Share a Flashcard with Group")
+
+        LazyColumn(
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (filteredMsgs.isEmpty()) {
+            item {
+              Text(
+                text =
+                  if (messageFilter == "note") "No study notes shared yet. Switch to Study Note below to post key takeaways for your group!"
+                  else "Start the session conversation or post study notes below.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+              )
+            }
+          } else {
+            items(filteredMsgs, key = { it.id }) { msg ->
+              val isMine = msg.senderId == currentUserId
+              when (msg.kind) {
+                "system" -> {
+                  Text(
+                    text = msg.text,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                  )
+                }
+                "note" -> {
+                  Card(
+                    shape = MaterialTheme.shapes.medium,
+                    colors =
+                      CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                      ),
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Column(
+                      modifier = Modifier.padding(14.dp),
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Filled.EditNote,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.secondary,
+                          modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                          text = "Study Note · ${msg.senderName}",
+                          style = MaterialTheme.typography.labelMedium,
+                          color = MaterialTheme.colorScheme.onSecondaryContainer,
+                          fontWeight = FontWeight.SemiBold,
+                        )
+                      }
+                      Text(
+                        text = msg.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                      )
+                    }
+                  }
+                }
+                else -> {
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                  ) {
+                    Text(
+                      text = msg.senderName,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Surface(
+                      shape = MaterialTheme.shapes.medium,
+                      color =
+                        if (isMine) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surface,
+                      tonalElevation = 1.dp,
+                    ) {
+                      Text(
+                        text = msg.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color =
+                          if (isMine) MaterialTheme.colorScheme.onPrimary
+                          else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
         }
-        if (sharedCards.isEmpty()) {
-          item {
-            Text(
-              text = "No shared cards yet. Contribute a question so classmates can practice together!",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              textAlign = TextAlign.Center,
-              modifier = Modifier.fillMaxWidth().padding(24.dp),
-            )
-          }
-        } else {
-          items(sharedCards, key = { it.id }) { card ->
-            var showBack by remember(card.id) { mutableStateOf(false) }
-            Card(
-              shape = MaterialTheme.shapes.medium,
-              colors =
-                CardDefaults.cardColors(
-                  containerColor =
-                    if (showBack) MaterialTheme.colorScheme.secondaryContainer
-                    else MaterialTheme.colorScheme.surface
-                ),
-              modifier = Modifier.fillMaxWidth().clickable { showBack = !showBack },
+
+        if (isActive) {
+          Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                  Text(
-                    text = "By ${card.authorName}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                  )
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Flip, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                      text = if (showBack) "Answer" else "Tap to flip",
-                      style = MaterialTheme.typography.labelSmall,
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                  selected = composeKind == "note",
+                  onClick = { composeKind = "note" },
+                  label = { Text("Post Study Note") },
+                  leadingIcon = {
+                    Icon(
+                      Icons.Filled.EditNote,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
                     )
-                  }
-                }
-                Text(
-                  text = if (showBack) card.back else card.front,
-                  style = MaterialTheme.typography.titleMedium,
+                  },
+                  modifier = Modifier.testTag("compose_kind_note_chip"),
                 )
+                FilterChip(
+                  selected = composeKind == "chat",
+                  onClick = { composeKind = "chat" },
+                  label = { Text("Quick Chat") },
+                  modifier = Modifier.testTag("compose_kind_chat_chip"),
+                )
+              }
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                OutlinedTextField(
+                  value = messageText,
+                  onValueChange = { messageText = it },
+                  placeholder = {
+                    Text(
+                      if (composeKind == "note") "Write a study note or formula summary..."
+                      else "Send a quick message..."
+                    )
+                  },
+                  maxLines = if (composeKind == "note") 4 else 2,
+                  modifier = Modifier.weight(1f).testTag("group_message_input"),
+                )
+                IconButton(
+                  onClick = {
+                    if (messageText.isNotBlank()) {
+                      onSendMessage(messageText, composeKind)
+                      messageText = ""
+                    }
+                  },
+                  modifier = Modifier.size(48.dp).testTag("send_group_message_button"),
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send group message")
+                }
+              }
+            }
+          }
+        }
+      }
+      1 -> {
+        GroupQuizChallengeTab(
+          currentUserId = currentUserId,
+          session = session,
+          challengesState = challengesState,
+          responsesState = responsesState,
+          isGeneratingQuiz = isGeneratingQuiz,
+          onGenerateAiChallenge = onGenerateAiChallenge,
+          onPostManualChallenge = onPostManualChallenge,
+          onSubmitAnswer = onSubmitChallengeAnswer,
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+      }
+      else -> {
+        val sharedCards = (sharedCardsState as? UiState.Success)?.data.orEmpty()
+        LazyColumn(
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+          contentPadding = PaddingValues(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (isActive) {
+            item {
+              Button(
+                onClick = { showShareCardDialog = true },
+                modifier = Modifier.fillMaxWidth().testTag("share_card_in_group_button"),
+              ) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Share a Flashcard with Group")
+              }
+            }
+          }
+          if (sharedCards.isEmpty()) {
+            item {
+              Text(
+                text = "No shared cards yet. Contribute a question so classmates can practice together!",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+              )
+            }
+          } else {
+            items(sharedCards, key = { it.id }) { card ->
+              var showBack by remember(card.id) { mutableStateOf(false) }
+              Card(
+                shape = MaterialTheme.shapes.medium,
+                colors =
+                  CardDefaults.cardColors(
+                    containerColor =
+                      if (showBack) MaterialTheme.colorScheme.secondaryContainer
+                      else MaterialTheme.colorScheme.surface
+                  ),
+                modifier = Modifier.fillMaxWidth().clickable { showBack = !showBack },
+              ) {
+                Column(
+                  modifier = Modifier.padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = "By ${card.authorName}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.secondary,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      Icon(Icons.Filled.Flip, contentDescription = null, modifier = Modifier.size(14.dp))
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text(
+                        text = if (showBack) "Answer" else "Tap to flip",
+                        style = MaterialTheme.typography.labelSmall,
+                      )
+                    }
+                  }
+                  Text(
+                    text = if (showBack) card.back else card.front,
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                }
               }
             }
           }

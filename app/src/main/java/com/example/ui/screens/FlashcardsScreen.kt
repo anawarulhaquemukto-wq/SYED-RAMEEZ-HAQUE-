@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.Flashcard
 import com.example.model.FlashcardDeck
+import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.state.UiState
 import com.example.ui.theme.MonoFontFamily
 
@@ -75,6 +76,8 @@ fun FlashcardsScreen(
   selectedDeckId: String?,
   selectedDeckCardsState: UiState<List<Flashcard>>,
   isGeneratingDeck: Boolean,
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onSelectDeck: (String?) -> Unit,
   onCreateManualDeck: (title: String, subject: String, desc: String, front: String, back: String) -> Unit,
   onGenerateAiDeck: (subject: String, topic: String, count: Int) -> Unit,
@@ -99,6 +102,8 @@ fun FlashcardsScreen(
     FlashcardStudyPlayer(
       deck = activeDeck,
       cards = activeCards,
+      isDarkTheme = isDarkTheme,
+      onToggleTheme = onToggleTheme,
       onGradeCard = { card, quality -> onGradeCard(activeDeck, card, quality, activeCards) },
       onAskTutor = { card -> onAskTutorAboutCard(activeDeck.subject, card.front, card.back) },
       onExit = { isStudying = false },
@@ -112,6 +117,8 @@ fun FlashcardsScreen(
     DeckDetailView(
       deck = activeDeck,
       cardsState = selectedDeckCardsState,
+      isDarkTheme = isDarkTheme,
+      onToggleTheme = onToggleTheme,
       onBack = { onSelectDeck(null) },
       onStartStudy = { isStudying = true },
       onOpenAddCard = { showAddCardDialog = true },
@@ -137,13 +144,25 @@ fun FlashcardsScreen(
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       item {
-        Text("Flashcard Library", style = MaterialTheme.typography.headlineMedium)
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = "Spaced repetition schedules each card right before you forget it.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.Top,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text("Flashcard Library", style = MaterialTheme.typography.headlineMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = "Spaced repetition schedules each card right before you forget it.",
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          ThemeToggleIconButton(
+            isDarkTheme = isDarkTheme,
+            onToggle = onToggleTheme,
+          )
+        }
       }
 
       item {
@@ -363,6 +382,8 @@ fun FlashcardsScreen(
 private fun DeckDetailView(
   deck: FlashcardDeck,
   cardsState: UiState<List<Flashcard>>,
+  isDarkTheme: Boolean,
+  onToggleTheme: () -> Unit,
   onBack: () -> Unit,
   onStartStudy: () -> Unit,
   onOpenAddCard: () -> Unit,
@@ -386,6 +407,10 @@ private fun DeckDetailView(
           Text(deck.subject, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
           Text(deck.title, style = MaterialTheme.typography.headlineSmall)
         }
+        ThemeToggleIconButton(
+          isDarkTheme = isDarkTheme,
+          onToggle = onToggleTheme,
+        )
       }
     }
     item {
@@ -480,6 +505,8 @@ private fun DeckDetailView(
 private fun FlashcardStudyPlayer(
   deck: FlashcardDeck,
   cards: List<Flashcard>,
+  isDarkTheme: Boolean,
+  onToggleTheme: () -> Unit,
   onGradeCard: (Flashcard, Int) -> Unit,
   onAskTutor: (Flashcard) -> Unit,
   onExit: () -> Unit,
@@ -515,19 +542,26 @@ private fun FlashcardStudyPlayer(
         modifier = Modifier.weight(1f),
         textAlign = TextAlign.Center,
       )
-      if (currentCard != null && completedCount < cards.size) {
-        IconButton(
-          onClick = { onAskTutor(currentCard) },
-          modifier = Modifier.size(48.dp).testTag("flashcard_ask_tutor_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.AutoAwesome,
-            contentDescription = stringResource(R.string.ask_ai_tutor),
-            tint = MaterialTheme.colorScheme.tertiary,
-          )
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        ThemeToggleIconButton(
+          isDarkTheme = isDarkTheme,
+          onToggle = onToggleTheme,
+        )
+        if (currentCard != null && completedCount < cards.size) {
+          IconButton(
+            onClick = { onAskTutor(currentCard) },
+            modifier = Modifier.size(48.dp).testTag("flashcard_ask_tutor_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.AutoAwesome,
+              contentDescription = stringResource(R.string.ask_ai_tutor),
+              tint = MaterialTheme.colorScheme.tertiary,
+            )
+          }
         }
-      } else {
-        Spacer(modifier = Modifier.width(48.dp))
       }
     }
 

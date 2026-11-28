@@ -39,6 +39,7 @@ import com.example.model.QuizResult
 import com.example.model.SubjectProgressSummary
 import com.example.model.UserProfile
 import com.example.ui.components.StudyAnalyticsChartsComponent
+import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.state.UiState
 import com.example.ui.theme.MonoFontFamily
 
@@ -50,6 +51,8 @@ fun ProgressScreen(
   quizResultsState: UiState<List<QuizResult>>,
   questionBank: List<QuizBankQuestion>,
   subjectSummaries: List<SubjectProgressSummary>,
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onDrillWeakTopic: (subject: String, topic: String) -> Unit,
   onAskTutorAboutSubject: (subject: String, weakTopics: List<String>) -> Unit,
   modifier: Modifier = Modifier,
@@ -64,13 +67,25 @@ fun ProgressScreen(
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     item {
-      Text("Progress & Mastery", style = MaterialTheme.typography.headlineMedium)
-      Spacer(modifier = Modifier.height(4.dp))
-      Text(
-        text = "Track your accuracy trends, mastered decks, and weak areas across subjects.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text("Progress & Mastery", style = MaterialTheme.typography.headlineMedium)
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = "Track your accuracy trends, mastered decks, and weak areas across subjects.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        ThemeToggleIconButton(
+          isDarkTheme = isDarkTheme,
+          onToggle = onToggleTheme,
+        )
+      }
     }
 
     // Aggregate KPI Row

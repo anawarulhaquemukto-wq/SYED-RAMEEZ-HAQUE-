@@ -3,11 +3,14 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.core.OperationType
+import com.example.core.StreakDateUtils
 import com.example.core.handleFirestoreError
 import com.example.model.Flashcard
 import com.example.model.FlashcardDeck
 import com.example.model.GeneratedFlashcardDraft
 import com.example.model.GroupMessage
+import com.example.model.GroupQuizChallenge
+import com.example.model.GroupQuizResponse
 import com.example.model.QuizBankQuestion
 import com.example.model.QuizQuestion
 import com.example.model.QuizResult
@@ -105,6 +108,7 @@ class StudyRepository(
       val docRef = db.collection("users").document(userId)
 
       if (isNewProfile) {
+        val today = StreakDateUtils.currentLocalEpochDay()
         val payload =
           mapOf(
             "userId" to uid,
@@ -117,6 +121,10 @@ class StudyRepository(
             "totalQuizzesCompleted" to 0L,
             "totalStudyMinutes" to 0L,
             "streakDays" to 1L,
+            "longestStreakDays" to 1L,
+            "lastStudyEpochDay" to today,
+            "todayStudyMinutes" to 0L,
+            "recentStudyEpochDays" to listOf(today),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           )
@@ -163,6 +171,67 @@ class StudyRepository(
       throw e
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, path)
+      Result.failure(e)
+    }
+  }
+
+  private fun buildUserStreakUpdateMap(
+    userSnap: DocumentSnapshot?,
+    addedMinutes: Long,
+  ): Map<String, Any> {
+    val today = StreakDateUtils.currentLocalEpochDay()
+    val prevStreak = userSnap?.getLong("streakDays") ?: 0L
+    val prevLongest = userSnap?.getLong("longestStreakDays") ?: prevStreak
+    val prevLastDay = userSnap?.getLong("lastStudyEpochDay") ?: 0L
+    val prevTodayMinutes = userSnap?.getLong("todayStudyMinutes") ?: 0L
+    val prevRecentDays =
+      (userSnap?.get("recentStudyEpochDays") as? List<*>)
+        ?.mapNotNull { (it as? Number)?.toLong() }
+        .orEmpty()
+
+    val computed =
+      StreakDateUtils.computeNextStreakMetrics(
+        prevStreakDays = prevStreak,
+        prevLongestStreakDays = prevLongest,
+        prevLastStudyEpochDay = prevLastDay,
+        prevTodayMinutes = prevTodayMinutes,
+        prevRecentDays = prevRecentDays,
+        addedMinutes = addedMinutes,
+        todayEpochDay = today,
+      )
+
+    return mapOf(
+      "streakDays" to computed.streakDays,
+      "longestStreakDays" to computed.longestStreakDays,
+      "lastStudyEpochDay" to computed.lastStudyEpochDay,
+      "todayStudyMinutes" to computed.todayStudyMinutes,
+      "recentStudyEpochDays" to computed.recentStudyEpochDays,
+    )
+  }
+
+  suspend fun recordDailyStudyPulse(userId: String, addedMinutes: Long = 5L): Result<Unit> {
+    val userRef = db.collection("users").document(userId)
+    return try {
+      val uid = requireUserId()
+      check(uid == userId)
+      val safeAdded = addedMinutes.coerceIn(1L, 120L)
+      db.runTransaction { tx ->
+        val snap = tx.get(userRef)
+        if (!snap.exists()) return@runTransaction null
+        val updates =
+          buildUserStreakUpdateMap(snap, safeAdded) +
+            mapOf(
+              "totalStudyMinutes" to FieldValue.increment(safeAdded),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+        tx.update(userRef, updates)
+        null
+      }.await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, userRef.path)
       Result.failure(e)
     }
   }
@@ -379,6 +448,7 @@ class StudyRepository(
       val accuracy =
         if (totalReviews > 0L) ((totalCorrect * 100L) / totalReviews).coerceIn(0L, 100L) else 0L
 
+      val userSnap = userRef.get().await()
       val batch = db.batch()
       batch.update(
         cardRef,
@@ -398,14 +468,17 @@ class StudyRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       )
-      batch.update(
-        userRef,
-        mapOf(
-          "totalCardsReviewed" to FieldValue.increment(1L),
-          "totalStudyMinutes" to FieldValue.increment(1L),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
+      if (userSnap.exists()) {
+        batch.update(
+          userRef,
+          buildUserStreakUpdateMap(userSnap, 1L) +
+            mapOf(
+              "totalCardsReviewed" to FieldValue.increment(1L),
+              "totalStudyMinutes" to FieldValue.increment(1L),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+      }
       batch.commit().await()
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -477,6 +550,7 @@ class StudyRepository(
       val cleanWeak = weakTopics.map { it.trim().take(60) }.filter { it.isNotBlank() }.distinct().take(10)
       val addedMinutes = (durationSeconds / 60L).coerceAtLeast(1L)
 
+      val userSnap = userRef.get().await()
       val batch = db.batch()
       batch.set(
         resultRef,
@@ -495,14 +569,17 @@ class StudyRepository(
           "updatedAt" to FieldValue.serverTimestamp(),
         ),
       )
-      batch.update(
-        userRef,
-        mapOf(
-          "totalQuizzesCompleted" to FieldValue.increment(1L),
-          "totalStudyMinutes" to FieldValue.increment(addedMinutes),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        ),
-      )
+      if (userSnap.exists()) {
+        batch.update(
+          userRef,
+          buildUserStreakUpdateMap(userSnap, addedMinutes) +
+            mapOf(
+              "totalQuizzesCompleted" to FieldValue.increment(1L),
+              "totalStudyMinutes" to FieldValue.increment(addedMinutes),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+        )
+      }
       batch.commit().await()
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -772,6 +849,9 @@ class StudyRepository(
           )
         )
         .await()
+      if (role != "model") {
+        recordDailyStudyPulse(uid, 1L)
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1067,6 +1147,9 @@ class StudyRepository(
           )
         )
         .await()
+      if (kind != "system") {
+        recordDailyStudyPulse(uid, 1L)
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1108,6 +1191,7 @@ class StudyRepository(
           )
         )
         .await()
+      recordDailyStudyPulse(uid, 1L)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1117,51 +1201,196 @@ class StudyRepository(
     }
   }
 
+  fun observeGroupQuizChallenges(
+    sessionId: String,
+    userId: String,
+  ): Flow<List<GroupQuizChallenge>> = flow {
+    val uid = requireUserId()
+    check(uid == userId)
+    val path = "studySessions/$sessionId/quizChallenges"
+    emitAll(
+      db.collection("studySessions")
+        .document(sessionId)
+        .collection("quizChallenges")
+        .whereArrayContains("memberUids", uid)
+        .snapshots()
+        .map { snap ->
+          snap
+            .toObjects(
+              GroupQuizChallenge::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+            .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+        }
+        .logFirestoreErrors(uid, OperationType.LIST, path)
+    )
+  }
+
+  fun observeGroupQuizResponses(
+    sessionId: String,
+    userId: String,
+  ): Flow<List<GroupQuizResponse>> = flow {
+    val uid = requireUserId()
+    check(uid == userId)
+    val path = "studySessions/$sessionId/quizResponses"
+    emitAll(
+      db.collection("studySessions")
+        .document(sessionId)
+        .collection("quizResponses")
+        .whereArrayContains("memberUids", uid)
+        .snapshots()
+        .map { snap ->
+          snap
+            .toObjects(
+              GroupQuizResponse::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+            .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+        }
+        .logFirestoreErrors(uid, OperationType.LIST, path)
+    )
+  }
+
+  suspend fun postGroupQuizBatch(
+    session: StudySession,
+    authorName: String,
+    topic: String,
+    questions: List<QuizQuestion>,
+  ): Result<Int> {
+    val colRef =
+      db.collection("studySessions").document(session.id).collection("quizChallenges")
+    return try {
+      val uid = requireUserId()
+      val cleanAuthor = authorName.trim().ifBlank { "Student" }.take(60)
+      val cleanSubject = session.subject.trim().ifBlank { "General" }.take(40)
+      val cleanTopic = topic.trim().ifBlank { session.subject }.take(80)
+      val members = if (uid in session.memberUids) session.memberUids else session.memberUids + uid
+
+      val validQuestions =
+        questions.mapNotNull { q ->
+          val cleanQ = q.question.trim().take(600)
+          val cleanOpts = q.options.map { it.trim().take(200) }.filter { it.isNotBlank() }.take(4)
+          if (cleanQ.length < 3 || cleanOpts.size < 2) null
+          else {
+            Triple(
+              cleanQ,
+              cleanOpts,
+              q.correctIndex.coerceIn(0, cleanOpts.size - 1).toLong(),
+            ) to q
+          }
+        }
+      require(validQuestions.isNotEmpty()) { "No valid challenge questions to share." }
+
+      val batch = db.batch()
+      validQuestions.forEach { (core, raw) ->
+        val (cleanQ, cleanOpts, safeIdx) = core
+        val docRef = colRef.document()
+        batch.set(
+          docRef,
+          mapOf(
+            "sessionId" to session.id,
+            "authorId" to uid,
+            "authorName" to cleanAuthor,
+            "subject" to cleanSubject,
+            "topic" to raw.subtopic.trim().ifBlank { cleanTopic }.take(80),
+            "question" to cleanQ,
+            "options" to cleanOpts,
+            "correctIndex" to safeIdx,
+            "explanation" to
+              raw.explanation.trim().ifBlank { "Discuss this answer with your study group." }.take(800),
+            "difficulty" to raw.difficulty.toLong().coerceIn(1L, 3L),
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+      batch.commit().await()
+      Result.success(validQuestions.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, colRef.path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun submitGroupQuizAnswer(
+    session: StudySession,
+    challenge: GroupQuizChallenge,
+    responderName: String,
+    selectedIndex: Int,
+  ): Result<Boolean> {
+    val uid = auth.currentUser?.uid
+      ?: return Result.failure(IllegalStateException("Sign in required."))
+    val responseId = "${challenge.id}_$uid".take(128)
+    val respRef =
+      db.collection("studySessions")
+        .document(session.id)
+        .collection("quizResponses")
+        .document(responseId)
+    return try {
+      requireUserId()
+      val existing = respRef.get().await()
+      if (existing.exists()) {
+        val prevCorrect = existing.getBoolean("isCorrect") ?: false
+        return Result.success(prevCorrect)
+      }
+      val safeIdx = selectedIndex.coerceIn(0, (challenge.options.size - 1).coerceAtLeast(0))
+      val isCorrect = safeIdx.toLong() == challenge.correctIndex
+      val members =
+        (challenge.memberUids + session.memberUids + uid).distinct().take(20)
+      respRef
+        .set(
+          mapOf(
+            "sessionId" to session.id,
+            "challengeId" to challenge.id,
+            "responderId" to uid,
+            "responderName" to responderName.trim().ifBlank { "Student" }.take(60),
+            "selectedIndex" to safeIdx.toLong(),
+            "isCorrect" to isCorrect,
+            "memberUids" to members,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+      recordDailyStudyPulse(uid, 1L)
+      Result.success(isCorrect)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.CREATE, respRef.path)
+      Result.failure(e)
+    }
+  }
+
   /**
    * When a new member joins an active study session, existing members automatically sync
-   * `memberUids` on prior messages and shared cards so the newcomer can view full room context.
+   * `memberUids` on prior messages, shared cards, quiz challenges, and responses so the newcomer
+   * can view full room context.
    */
   suspend fun syncSessionMemberAccess(session: StudySession) {
     val uid = auth.currentUser?.uid ?: return
     if (uid !in session.memberUids) return
     try {
-      val msgs =
-        db.collection("studySessions")
-          .document(session.id)
-          .collection("messages")
-          .whereArrayContains("memberUids", uid)
-          .get()
-          .await()
-      val cards =
-        db.collection("studySessions")
-          .document(session.id)
-          .collection("sharedCards")
-          .whereArrayContains("memberUids", uid)
-          .get()
-          .await()
-
+      val sessionDoc = db.collection("studySessions").document(session.id)
+      val collections = listOf("messages", "sharedCards", "quizChallenges", "quizResponses")
       val batch = db.batch()
       var hasUpdates = false
-      msgs.documents.forEach { doc ->
-        val existingMembers = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
-        if (!existingMembers.containsAll(session.memberUids)) {
-          val merged = (existingMembers + session.memberUids).distinct().take(20)
-          batch.update(
-            doc.reference,
-            mapOf("memberUids" to merged, "updatedAt" to FieldValue.serverTimestamp()),
-          )
-          hasUpdates = true
-        }
-      }
-      cards.documents.forEach { doc ->
-        val existingMembers = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
-        if (!existingMembers.containsAll(session.memberUids)) {
-          val merged = (existingMembers + session.memberUids).distinct().take(20)
-          batch.update(
-            doc.reference,
-            mapOf("memberUids" to merged, "updatedAt" to FieldValue.serverTimestamp()),
-          )
-          hasUpdates = true
+      for (colName in collections) {
+        val docs = sessionDoc.collection(colName).whereArrayContains("memberUids", uid).get().await()
+        docs.documents.forEach { doc ->
+          val existingMembers =
+            (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>().orEmpty()
+          if (!existingMembers.containsAll(session.memberUids)) {
+            val merged = (existingMembers + session.memberUids).distinct().take(20)
+            batch.update(
+              doc.reference,
+              mapOf("memberUids" to merged, "updatedAt" to FieldValue.serverTimestamp()),
+            )
+            hasUpdates = true
+          }
         }
       }
       if (hasUpdates) {

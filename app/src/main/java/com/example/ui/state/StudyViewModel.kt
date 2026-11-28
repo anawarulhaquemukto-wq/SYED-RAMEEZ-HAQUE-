@@ -3,6 +3,8 @@ package com.example.ui.state
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.LiveStreakSnapshot
+import com.example.core.StreakDateUtils
 import com.example.data.AiTutorRepository
 import com.example.data.StudyRepository
 import com.example.model.Flashcard
@@ -10,8 +12,11 @@ import com.example.model.FlashcardDeck
 import com.example.model.GeneratedFlashcardDraft
 import com.example.model.GeneratedQuiz
 import com.example.model.GroupMessage
+import com.example.model.GroupQuizChallenge
+import com.example.model.GroupQuizResponse
 import com.example.model.PersonalizedStudyPlan
 import com.example.model.QuizBankQuestion
+import com.example.model.QuizQuestion
 import com.example.model.QuizResult
 import com.example.model.SharedFlashcard
 import com.example.model.StudyMode
@@ -238,6 +243,71 @@ class StudyViewModel(
         initialValue = UiState.Success(emptyList()),
       )
 
+  val groupQuizChallengesState: StateFlow<UiState<List<GroupQuizChallenge>>> =
+    _activeSessionId
+      .flatMapLatest { sessionId ->
+        if (sessionId.isNullOrBlank()) {
+          flowOf<UiState<List<GroupQuizChallenge>>>(UiState.Success(emptyList()))
+        } else {
+          studyRepository
+            .observeGroupQuizChallenges(sessionId, currentUserId)
+            .map<List<GroupQuizChallenge>, UiState<List<GroupQuizChallenge>>> {
+              UiState.Success(it)
+            }
+            .catch { error ->
+              val firestoreError =
+                generateSequence(error) { it.cause }
+                  .filterIsInstance<FirebaseFirestoreException>()
+                  .firstOrNull()
+              if (firestoreError == null && error is CancellationException) throw error
+              emit(
+                UiState.Error(
+                  (firestoreError ?: error).localizedMessage ?: "Failed to load group challenges"
+                )
+              )
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = UiState.Success(emptyList()),
+      )
+
+  val groupQuizResponsesState: StateFlow<UiState<List<GroupQuizResponse>>> =
+    _activeSessionId
+      .flatMapLatest { sessionId ->
+        if (sessionId.isNullOrBlank()) {
+          flowOf<UiState<List<GroupQuizResponse>>>(UiState.Success(emptyList()))
+        } else {
+          studyRepository
+            .observeGroupQuizResponses(sessionId, currentUserId)
+            .map<List<GroupQuizResponse>, UiState<List<GroupQuizResponse>>> {
+              UiState.Success(it)
+            }
+            .catch { error ->
+              val firestoreError =
+                generateSequence(error) { it.cause }
+                  .filterIsInstance<FirebaseFirestoreException>()
+                  .firstOrNull()
+              if (firestoreError == null && error is CancellationException) throw error
+              emit(
+                UiState.Error(
+                  (firestoreError ?: error).localizedMessage ?: "Failed to load responses"
+                )
+              )
+            }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = UiState.Success(emptyList()),
+      )
+
+  private val _isGeneratingGroupQuiz = MutableStateFlow(false)
+  val isGeneratingGroupQuiz: StateFlow<Boolean> = _isGeneratingGroupQuiz.asStateFlow()
+
   // Computed subject mastery summaries
   val subjectSummaries: StateFlow<List<SubjectProgressSummary>> =
     combine(profileState, decksState, quizResultsState) { profUi, decksUi, quizzesUi ->
@@ -285,6 +355,33 @@ class StudyViewModel(
         initialValue = emptyList(),
       )
 
+  val liveStreak: StateFlow<LiveStreakSnapshot> =
+    profileState
+      .map { profUi ->
+        val profile = (profUi as? UiState.Success)?.data
+        StreakDateUtils.buildLiveSnapshot(
+          rawStreakDays = profile?.streakDays ?: 0L,
+          rawLongestStreakDays = profile?.longestStreakDays ?: (profile?.streakDays ?: 0L),
+          lastStudyEpochDay = profile?.lastStudyEpochDay ?: 0L,
+          rawTodayMinutes = profile?.todayStudyMinutes ?: 0L,
+          dailyGoalMinutes = profile?.dailyGoalMinutes ?: 30L,
+          recentStudyEpochDays = profile?.recentStudyEpochDays.orEmpty(),
+        )
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue =
+          StreakDateUtils.buildLiveSnapshot(
+            rawStreakDays = 0L,
+            rawLongestStreakDays = 0L,
+            lastStudyEpochDay = 0L,
+            rawTodayMinutes = 0L,
+            dailyGoalMinutes = 30L,
+            recentStudyEpochDays = emptyList(),
+          ),
+      )
+
   // AI states
   private val _studyPlanState =
     MutableStateFlow<AsyncState<PersonalizedStudyPlan>>(AsyncState.Idle)
@@ -306,6 +403,9 @@ class StudyViewModel(
   val tutorSubjectContext: StateFlow<String> = _tutorSubjectContext.asStateFlow()
 
   private var lastTutorQuestion: String? = null
+
+  private val _isSavingProfile = MutableStateFlow(false)
+  val isSavingProfile: StateFlow<Boolean> = _isSavingProfile.asStateFlow()
 
   private val _snackbarMessage = MutableStateFlow<String?>(null)
   val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -333,7 +433,9 @@ class StudyViewModel(
     isNewProfile: Boolean,
     onDone: () -> Unit = {},
   ) {
+    if (_isSavingProfile.value) return
     viewModelScope.launch {
+      _isSavingProfile.value = true
       val result =
         studyRepository.saveUserProfile(
           userId = currentUserId,
@@ -344,14 +446,15 @@ class StudyViewModel(
           dailyGoalMinutes = dailyGoalMinutes,
           isNewProfile = isNewProfile,
         )
+      _isSavingProfile.value = false
       result
         .onSuccess {
-          _snackbarMessage.value = "Study profile saved!"
+          _snackbarMessage.value = "Grade & subject preferences saved!"
           onDone()
           refreshPersonalizedStudyPlan()
         }
         .onFailure { err ->
-          _snackbarMessage.value = err.localizedMessage ?: "Could not save profile."
+          _snackbarMessage.value = err.localizedMessage ?: "Could not save preferences."
         }
     }
   }
@@ -362,6 +465,28 @@ class StudyViewModel(
         .updatePreferredStudyMode(currentUserId, mode)
         .onSuccess { _snackbarMessage.value = "Switched study mode to ${mode.label}" }
         .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not update mode" }
+    }
+  }
+
+  private val _isLoggingStreakPulse = MutableStateFlow(false)
+  val isLoggingStreakPulse: StateFlow<Boolean> = _isLoggingStreakPulse.asStateFlow()
+
+  fun logDailyStudyPulse(minutes: Long = 5L) {
+    if (_isLoggingStreakPulse.value) return
+    viewModelScope.launch {
+      _isLoggingStreakPulse.value = true
+      val alreadyStudiedToday = liveStreak.value.studiedToday
+      studyRepository
+        .recordDailyStudyPulse(currentUserId, addedMinutes = minutes)
+        .onSuccess {
+          _snackbarMessage.value =
+            if (!alreadyStudiedToday) "Streak ignited! +${minutes}m logged for today."
+            else "Logged +${minutes}m toward today's study goal!"
+        }
+        .onFailure { err ->
+          _snackbarMessage.value = err.localizedMessage ?: "Could not update study streak."
+        }
+      _isLoggingStreakPulse.value = false
     }
   }
 
@@ -946,6 +1071,86 @@ class StudyViewModel(
         .endStudySession(sessionId)
         .onSuccess { _snackbarMessage.value = "Study session completed." }
         .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not end session." }
+    }
+  }
+
+  fun postGroupQuizChallenge(
+    session: StudySession,
+    topic: String,
+    question: String,
+    options: List<String>,
+    correctIndex: Int,
+    explanation: String,
+    difficulty: Int,
+  ) {
+    viewModelScope.launch {
+      val name =
+        (profileState.value as? UiState.Success)?.data?.displayName?.ifBlank { null }
+          ?: initialDisplayName
+      val draft =
+        QuizQuestion(
+          question = question,
+          options = options,
+          correctIndex = correctIndex,
+          explanation = explanation,
+          subtopic = topic,
+          difficulty = difficulty,
+        )
+      studyRepository
+        .postGroupQuizBatch(session, name, topic, listOf(draft))
+        .onSuccess { _snackbarMessage.value = "Quiz challenge posted to room!" }
+        .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not post challenge." }
+    }
+  }
+
+  fun generateAiGroupQuizChallenge(
+    session: StudySession,
+    topic: String,
+    questionCount: Int = 3,
+  ) {
+    if (_isGeneratingGroupQuiz.value) return
+    viewModelScope.launch {
+      _isGeneratingGroupQuiz.value = true
+      val profile = (profileState.value as? UiState.Success)?.data
+      val grade = profile?.gradeLevel ?: "Class 10"
+      val name = profile?.displayName?.ifBlank { null } ?: initialDisplayName
+      val cleanTopic = topic.trim().ifBlank { session.focusGoal.ifBlank { session.title } }
+      val aiResult =
+        aiRepository.generateQuiz(
+          subject = session.subject,
+          topic = cleanTopic,
+          gradeLevel = grade,
+          questionCount = questionCount.coerceIn(3, 5),
+          weakTopics = emptyList(),
+        )
+      aiResult
+        .onSuccess { generated ->
+          studyRepository
+            .postGroupQuizBatch(session, name, cleanTopic, generated.questions)
+            .onSuccess { count ->
+              _snackbarMessage.value = "Added $count AI quiz challenges to the room!"
+            }
+            .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not save challenge." }
+        }
+        .onFailure { err ->
+          _snackbarMessage.value = err.localizedMessage ?: "AI challenge generation failed."
+        }
+      _isGeneratingGroupQuiz.value = false
+    }
+  }
+
+  fun submitGroupQuizAnswer(
+    session: StudySession,
+    challenge: GroupQuizChallenge,
+    selectedIndex: Int,
+  ) {
+    viewModelScope.launch {
+      val name =
+        (profileState.value as? UiState.Success)?.data?.displayName?.ifBlank { null }
+          ?: initialDisplayName
+      studyRepository
+        .submitGroupQuizAnswer(session, challenge, name, selectedIndex)
+        .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not submit answer." }
     }
   }
 

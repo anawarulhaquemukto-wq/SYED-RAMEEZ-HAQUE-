@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.QuizBankQuestion
 import com.example.model.SubjectProgressSummary
 import com.example.ui.components.AdaptiveQuizComponent
+import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.state.ActiveQuizSession
 import com.example.ui.state.AsyncState
 import com.example.ui.state.UiState
@@ -61,6 +62,8 @@ fun QuizScreen(
   quizSessionState: AsyncState<ActiveQuizSession>,
   preselectedSubject: String?,
   preselectedTopic: String?,
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onStartQuiz: (subject: String, topic: String, questionCount: Int, focusWeak: Boolean, replenishWithAi: Boolean) -> Unit,
   onAddCustomQuestion: (subject: String, topic: String, subtopic: String, question: String, options: List<String>, correctIndex: Int, explanation: String, difficulty: Int) -> Unit,
   onSelectOption: (Int) -> Unit,
@@ -116,13 +119,25 @@ fun QuizScreen(
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
     item {
-      Text("Adaptive Quiz Studio", style = MaterialTheme.typography.headlineMedium)
-      Spacer(modifier = Modifier.height(4.dp))
-      Text(
-        text = "Pulls questions from your Firestore bank, adapts difficulty to your answers, and gives instant feedback.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+      ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+          Text("Adaptive Quiz Studio", style = MaterialTheme.typography.headlineMedium)
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = "Pulls questions from your Firestore bank, adapts difficulty to your answers, and gives instant feedback.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        ThemeToggleIconButton(
+          isDarkTheme = isDarkTheme,
+          onToggle = onToggleTheme,
+        )
+      }
     }
 
     item {

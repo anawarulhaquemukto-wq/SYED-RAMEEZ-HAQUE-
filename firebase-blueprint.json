@@ -19,6 +19,10 @@
         "totalQuizzesCompleted": { "type": "integer", "description": "Total quizzes completed." },
         "totalStudyMinutes": { "type": "integer", "description": "Total minutes studied." },
         "streakDays": { "type": "integer", "description": "Current consecutive study days streak." },
+        "longestStreakDays": { "type": "integer", "description": "Best consecutive study days streak achieved." },
+        "lastStudyEpochDay": { "type": "integer", "description": "Local epoch day of the most recent study session." },
+        "todayStudyMinutes": { "type": "integer", "description": "Minutes studied on the current local epoch day." },
+        "recentStudyEpochDays": { "type": "array", "description": "Recent distinct local epoch days (up to 14) with recorded study activity." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -167,6 +171,50 @@
       },
       "required": ["sessionId", "authorId", "authorName", "front", "back", "subject", "memberUids", "createdAt", "updatedAt"]
     },
+    "GroupQuizChallenge": {
+      "title": "GroupQuizChallenge",
+      "description": "Multiple-choice quiz challenge question shared inside a collaborative study session.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "subject": { "type": "string" },
+        "topic": { "type": "string" },
+        "question": { "type": "string" },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "integer" },
+        "explanation": { "type": "string" },
+        "difficulty": { "type": "integer" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId", "authorId", "authorName", "subject", "topic", "question",
+        "options", "correctIndex", "explanation", "difficulty", "memberUids", "createdAt", "updatedAt"
+      ]
+    },
+    "GroupQuizResponse": {
+      "title": "GroupQuizResponse",
+      "description": "Individual student submission for a collaborative group quiz challenge.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string" },
+        "challengeId": { "type": "string" },
+        "responderId": { "type": "string" },
+        "responderName": { "type": "string" },
+        "selectedIndex": { "type": "integer" },
+        "isCorrect": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId", "challengeId", "responderId", "responderName",
+        "selectedIndex", "isCorrect", "memberUids", "createdAt", "updatedAt"
+      ]
+    },
     "QuizBankQuestion": {
       "title": "QuizBankQuestion",
       "description": "Adaptive multiple-choice quiz question stored in the student's Firestore question bank with mastery and difficulty metadata.",
@@ -231,6 +279,14 @@
     "/studySessions/{sessionId}/sharedCards/{cardId}": {
       "schema": { "$ref": "#/entities/SharedFlashcard" },
       "description": "Shared flashcards contributed by members of a group study session."
+    },
+    "/studySessions/{sessionId}/quizChallenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/GroupQuizChallenge" },
+      "description": "Collaborative quiz challenge questions inside a group study session."
+    },
+    "/studySessions/{sessionId}/quizResponses/{responseId}": {
+      "schema": { "$ref": "#/entities/GroupQuizResponse" },
+      "description": "Live member answers for collaborative quiz challenges inside a group study session."
     }
   }
 }

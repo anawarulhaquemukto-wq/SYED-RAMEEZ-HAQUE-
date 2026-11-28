@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -54,15 +55,17 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.core.AppThemeMode
 import com.example.core.signOut
 import com.example.data.AiTutorRepository
 import com.example.data.StudyRepository
 import com.example.model.StudyMode
 import com.example.ui.components.AiTutorChatBottomSheet
+import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FlashcardsScreen
 import com.example.ui.screens.GroupStudyScreen
-import com.example.ui.screens.ProfileSetupDialog
+import com.example.ui.screens.PreferencesScreen
 import com.example.ui.screens.ProgressScreen
 import com.example.ui.screens.QuizScreen
 import com.example.ui.screens.TutorScreen
@@ -77,6 +80,7 @@ object StudyRoutes {
   const val GROUPS = "groups"
   const val TUTOR = "tutor"
   const val PROGRESS = "progress"
+  const val PREFERENCES = "preferences"
 }
 
 private data class NavTab(
@@ -100,6 +104,10 @@ private val NAV_TABS =
 fun StudyPulseMain(
   currentUserId: String,
   defaultDisplayName: String,
+  themeMode: AppThemeMode,
+  isDarkTheme: Boolean,
+  onToggleTheme: () -> Unit,
+  onSelectThemeMode: (AppThemeMode) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -146,7 +154,13 @@ fun StudyPulseMain(
   val activeGroupSessionState by viewModel.activeGroupSessionState.collectAsStateWithLifecycle()
   val groupMessagesState by viewModel.groupMessagesState.collectAsStateWithLifecycle()
   val sharedCardsState by viewModel.sharedCardsState.collectAsStateWithLifecycle()
+  val groupQuizChallengesState by viewModel.groupQuizChallengesState.collectAsStateWithLifecycle()
+  val groupQuizResponsesState by viewModel.groupQuizResponsesState.collectAsStateWithLifecycle()
+  val isGeneratingGroupQuiz by viewModel.isGeneratingGroupQuiz.collectAsStateWithLifecycle()
   val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+  val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
+  val liveStreak by viewModel.liveStreak.collectAsStateWithLifecycle()
+  val isLoggingStreakPulse by viewModel.isLoggingStreakPulse.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
   LaunchedEffect(snackbarMessage) {
@@ -158,16 +172,42 @@ fun StudyPulseMain(
 
   val profile = (profileState as? UiState.Success)?.data
   val needsOnboarding = profileState is UiState.Success && profile == null
-  var showEditProfileDialog by remember { mutableStateOf(false) }
 
   var preselectedQuizSubject by remember { mutableStateOf<String?>(null) }
   var preselectedQuizTopic by remember { mutableStateOf<String?>(null) }
   var showTutorSheet by remember { mutableStateOf(false) }
   var tutorSheetDraft by remember { mutableStateOf("") }
 
+  if (needsOnboarding) {
+    PreferencesScreen(
+      existingProfile = null,
+      defaultName = defaultDisplayName,
+      isMandatoryOnboarding = true,
+      isSaving = isSavingProfile,
+      themeMode = themeMode,
+      isDarkTheme = isDarkTheme,
+      onSelectThemeMode = onSelectThemeMode,
+      snackbarMessage = snackbarMessage,
+      onClearSnackbar = { viewModel.clearSnackbar() },
+      onBack = null,
+      onSave = { name, grade, subjects, mode, dailyGoal ->
+        viewModel.saveProfile(
+          displayName = name,
+          gradeLevel = grade,
+          subjects = subjects,
+          preferredStudyMode = mode,
+          dailyGoalMinutes = dailyGoal,
+          isNewProfile = true,
+        )
+      },
+    )
+    return
+  }
+
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = backStackEntry?.destination?.route ?: StudyRoutes.DASHBOARD
+  val showBottomOrRailNav = currentRoute != StudyRoutes.PREFERENCES
 
   fun navigateToTab(route: String) {
     navController.navigate(route) {
@@ -185,7 +225,7 @@ fun StudyPulseMain(
       snackbarHost = { SnackbarHost(snackbarHostState) },
       containerColor = MaterialTheme.colorScheme.background,
       bottomBar = {
-        if (!useNavigationRail) {
+        if (!useNavigationRail && showBottomOrRailNav) {
           NavigationBar {
             NAV_TABS.forEach { tab ->
               val selected = currentRoute == tab.route
@@ -208,7 +248,7 @@ fun StudyPulseMain(
       },
     ) { innerPadding ->
       Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        if (useNavigationRail) {
+        if (useNavigationRail && showBottomOrRailNav) {
           NavigationRail {
             NAV_TABS.forEach { tab ->
               val selected = currentRoute == tab.route
@@ -226,6 +266,13 @@ fun StudyPulseMain(
                 modifier = Modifier.testTag("nav_${tab.route}"),
               )
             }
+            Spacer(modifier = Modifier.weight(1f))
+            ThemeToggleIconButton(
+              isDarkTheme = isDarkTheme,
+              onToggle = onToggleTheme,
+              modifier = Modifier.padding(bottom = 12.dp),
+              testTag = "rail_theme_toggle_button",
+            )
           }
         }
 
@@ -241,7 +288,14 @@ fun StudyPulseMain(
               quizResults = (quizResultsState as? UiState.Success)?.data.orEmpty(),
               subjectSummaries = subjectSummaries,
               studyPlanState = studyPlanState,
-              onEditProfile = { showEditProfileDialog = true },
+              liveStreak = liveStreak,
+              isLoggingStreakPulse = isLoggingStreakPulse,
+              onLogDailyStudyPulse = { viewModel.logDailyStudyPulse() },
+              isDarkTheme = isDarkTheme,
+              onToggleTheme = onToggleTheme,
+              onEditProfile = {
+                navController.navigate(StudyRoutes.PREFERENCES) { launchSingleTop = true }
+              },
               onSignOut = { signOut(credentialManager, scope) },
               onSelectStudyMode = { mode -> viewModel.selectStudyMode(mode) },
               onRefreshStudyPlan = { viewModel.refreshPersonalizedStudyPlan() },
@@ -280,6 +334,8 @@ fun StudyPulseMain(
               selectedDeckId = selectedDeckId,
               selectedDeckCardsState = selectedDeckCardsState,
               isGeneratingDeck = isGeneratingDeck,
+              isDarkTheme = isDarkTheme,
+              onToggleTheme = onToggleTheme,
               onSelectDeck = { viewModel.selectDeck(it) },
               onCreateManualDeck = { title, subj, desc, front, back ->
                 viewModel.createManualDeck(title, subj, desc, front, back)
@@ -311,6 +367,8 @@ fun StudyPulseMain(
               quizSessionState = quizSessionState,
               preselectedSubject = preselectedQuizSubject,
               preselectedTopic = preselectedQuizTopic,
+              isDarkTheme = isDarkTheme,
+              onToggleTheme = onToggleTheme,
               onStartQuiz = { subj, topic, count, focusWeak, replenish ->
                 viewModel.startAiQuiz(subj, topic, count, focusWeak, replenish)
               },
@@ -348,6 +406,11 @@ fun StudyPulseMain(
               activeSessionState = activeGroupSessionState,
               groupMessagesState = groupMessagesState,
               sharedCardsState = sharedCardsState,
+              groupQuizChallengesState = groupQuizChallengesState,
+              groupQuizResponsesState = groupQuizResponsesState,
+              isGeneratingGroupQuiz = isGeneratingGroupQuiz,
+              isDarkTheme = isDarkTheme,
+              onToggleTheme = onToggleTheme,
               onOpenSession = { viewModel.openStudySession(it) },
               onCreateSession = { title, subj, goal, mins, deck ->
                 viewModel.createStudySession(title, subj, goal, mins, deck)
@@ -356,6 +419,15 @@ fun StudyPulseMain(
               onToggleTimer = { session, start -> viewModel.toggleGroupTimer(session, start) },
               onSendMessage = { session, text, kind -> viewModel.sendGroupMessage(session, text, kind) },
               onShareCard = { session, front, back -> viewModel.shareCardInGroup(session, front, back) },
+              onGenerateAiChallenge = { session, topic ->
+                viewModel.generateAiGroupQuizChallenge(session, topic)
+              },
+              onPostManualChallenge = { session, topic, q, opts, correctIdx, exp, diff ->
+                viewModel.postGroupQuizChallenge(session, topic, q, opts, correctIdx, exp, diff)
+              },
+              onSubmitChallengeAnswer = { session, challenge, idx ->
+                viewModel.submitGroupQuizAnswer(session, challenge, idx)
+              },
               onEndSession = { viewModel.endGroupSession(it) },
             )
           }
@@ -367,6 +439,8 @@ fun StudyPulseMain(
               messagesState = tutorMessagesState,
               streamingText = streamingTutorText,
               tutorError = tutorError,
+              isDarkTheme = isDarkTheme,
+              onToggleTheme = onToggleTheme,
               onSelectSubjectContext = { viewModel.setTutorSubjectContext(it) },
               onSendQuestion = { viewModel.askTutor(it) },
               onClearError = { viewModel.clearTutorError() },
@@ -382,46 +456,52 @@ fun StudyPulseMain(
               quizResultsState = quizResultsState,
               questionBank = (questionBankState as? UiState.Success)?.data.orEmpty(),
               subjectSummaries = subjectSummaries,
+              isDarkTheme = isDarkTheme,
+              onToggleTheme = onToggleTheme,
               onDrillWeakTopic = { subj, topic ->
                 preselectedQuizSubject = subj
                 preselectedQuizTopic = topic
                 viewModel.resetQuizSession()
                 navigateToTab(StudyRoutes.QUIZ)
               },
-              onAskTutorAboutSubject = { subj, weakTopics ->
-                val topicsStr = weakTopics.joinToString(", ")
-                viewModel.askTutor(
-                  "Based on my $subj progress, help me master these weak topics: $topicsStr.",
-                  subj,
-                )
-                navigateToTab(StudyRoutes.TUTOR)
-              },
-            )
+                onAskTutorAboutSubject = { subj, weakTopics ->
+                  val topicsStr = weakTopics.joinToString(", ")
+                  viewModel.askTutor(
+                    "Based on my $subj progress, help me master these weak topics: $topicsStr.",
+                    subj,
+                  )
+                  navigateToTab(StudyRoutes.TUTOR)
+                },
+              )
+            }
+
+            composable(StudyRoutes.PREFERENCES) {
+              PreferencesScreen(
+                existingProfile = profile,
+                defaultName = defaultDisplayName,
+                isMandatoryOnboarding = false,
+                isSaving = isSavingProfile,
+                themeMode = themeMode,
+                isDarkTheme = isDarkTheme,
+                onSelectThemeMode = onSelectThemeMode,
+                onBack = { navController.popBackStack() },
+                onSave = { name, grade, subjects, mode, dailyGoal ->
+                  viewModel.saveProfile(
+                    displayName = name,
+                    gradeLevel = grade,
+                    subjects = subjects,
+                    preferredStudyMode = mode,
+                    dailyGoalMinutes = dailyGoal,
+                    isNewProfile = profile == null,
+                    onDone = { navController.popBackStack() },
+                  )
+                },
+              )
+            }
           }
         }
       }
     }
-  }
-
-  if (needsOnboarding || showEditProfileDialog) {
-    ProfileSetupDialog(
-      existingProfile = profile,
-      defaultName = defaultDisplayName,
-      isMandatoryOnboarding = needsOnboarding,
-      onDismiss = { showEditProfileDialog = false },
-      onSave = { name, grade, subjects, mode, dailyGoal ->
-        viewModel.saveProfile(
-          displayName = name,
-          gradeLevel = grade,
-          subjects = subjects,
-          preferredStudyMode = mode,
-          dailyGoalMinutes = dailyGoal,
-          isNewProfile = needsOnboarding,
-          onDone = { showEditProfileDialog = false },
-        )
-      },
-    )
-  }
 
   AiTutorChatBottomSheet(
     visible = showTutorSheet,

@@ -67,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.LiveStreakSnapshot
+import com.example.core.StreakDateUtils
 import com.example.model.FlashcardDeck
 import com.example.model.PersonalizedStudyPlan
 import com.example.model.QuizResult
@@ -74,6 +76,8 @@ import com.example.model.StudyMode
 import com.example.model.StudyRecommendation
 import com.example.model.SubjectProgressSummary
 import com.example.model.UserProfile
+import com.example.ui.components.ThemeToggleIconButton
+import com.example.ui.components.VisualStreakCounterCard
 import com.example.ui.state.AsyncState
 import com.example.ui.theme.MonoFontFamily
 
@@ -85,6 +89,19 @@ fun DashboardScreen(
   quizResults: List<QuizResult>,
   subjectSummaries: List<SubjectProgressSummary>,
   studyPlanState: AsyncState<PersonalizedStudyPlan>,
+  liveStreak: LiveStreakSnapshot =
+    StreakDateUtils.buildLiveSnapshot(
+      rawStreakDays = profile?.streakDays ?: 0L,
+      rawLongestStreakDays = profile?.longestStreakDays ?: (profile?.streakDays ?: 0L),
+      lastStudyEpochDay = profile?.lastStudyEpochDay ?: 0L,
+      rawTodayMinutes = profile?.todayStudyMinutes ?: 0L,
+      dailyGoalMinutes = profile?.dailyGoalMinutes ?: 30L,
+      recentStudyEpochDays = profile?.recentStudyEpochDays.orEmpty(),
+    ),
+  isLoggingStreakPulse: Boolean = false,
+  onLogDailyStudyPulse: () -> Unit = {},
+  isDarkTheme: Boolean = false,
+  onToggleTheme: () -> Unit = {},
   onEditProfile: () -> Unit,
   onSignOut: () -> Unit,
   onSelectStudyMode: (StudyMode) -> Unit,
@@ -100,8 +117,8 @@ fun DashboardScreen(
   val selectedMode = StudyMode.fromKey(profile?.preferredStudyMode)
   val totalCards = decks.sumOf { it.cardCount.toInt() }
   val masteredCards = decks.sumOf { it.masteredCount.toInt() }
-  val dailyGoal = (profile?.dailyGoalMinutes ?: 30L).coerceAtLeast(1L)
-  val goalRatio = ((profile?.totalStudyMinutes ?: 0L).toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
+  val dailyGoal = (liveStreak.dailyGoalMinutes).coerceAtLeast(1)
+  val goalRatio = (liveStreak.todayStudyMinutes.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
 
   LazyColumn(
     modifier = modifier.fillMaxSize(),
@@ -116,21 +133,29 @@ fun DashboardScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          Surface(
+            onClick = onEditProfile,
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            modifier = Modifier.testTag("dashboard_grade_badge"),
           ) {
-            Icon(
-              imageVector = Icons.Filled.School,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.secondary,
-              modifier = Modifier.size(16.dp),
-            )
-            Text(
-              text = profile?.gradeLevel ?: "Student Workspace",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.secondary,
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.School,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = profile?.gradeLevel ?: "Select Class 1–12",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
           }
           Text(
             text = "Hello, ${profile?.displayName?.split(" ")?.firstOrNull() ?: "Scholar"}",
@@ -140,7 +165,14 @@ fun DashboardScreen(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          ThemeToggleIconButton(
+            isDarkTheme = isDarkTheme,
+            onToggle = onToggleTheme,
+          )
           IconButton(
             onClick = onEditProfile,
             modifier = Modifier.testTag("edit_profile_button"),
@@ -161,6 +193,16 @@ fun DashboardScreen(
           }
         }
       }
+    }
+
+    // Real-Time Visual Streak Counter Card
+    item {
+      VisualStreakCounterCard(
+        streak = liveStreak,
+        isLoggingPulse = isLoggingStreakPulse,
+        onLogDailyStudyPulse = onLogDailyStudyPulse,
+        onQuickReviewCards = onNavigateCards,
+      )
     }
 
     // Hero Pulse Card with Artwork & Progress Ring
@@ -217,7 +259,10 @@ fun DashboardScreen(
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
-                  text = "${profile?.streakDays ?: 1}-day streak",
+                  text =
+                    if (liveStreak.currentStreakDays > 0)
+                      "${liveStreak.currentStreakDays}-day streak · Best ${liveStreak.longestStreakDays}d"
+                    else "Ready to ignite Day 1",
                   style = MaterialTheme.typography.labelLarge,
                   color = MaterialTheme.colorScheme.tertiaryContainer,
                 )
@@ -228,7 +273,7 @@ fun DashboardScreen(
                 color = MaterialTheme.colorScheme.onPrimary,
               )
               Text(
-                text = "Mastery: $masteredCards / $totalCards flashcards · Goal ${dailyGoal}m/day",
+                text = "Mastery: $masteredCards / $totalCards cards · Today ${liveStreak.todayStudyMinutes}/${dailyGoal}m",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f),
               )
@@ -456,17 +501,31 @@ fun DashboardScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text("Your Subjects", style = MaterialTheme.typography.titleLarge)
-          AssistChip(
-            onClick = onNavigateTutor,
-            label = { Text("Ask AI Tutor") },
-            leadingIcon = {
-              Icon(
-                Icons.Filled.AutoAwesome,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-              )
-            },
-          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssistChip(
+              onClick = onEditProfile,
+              label = { Text(stringResource(R.string.preferences_edit_subjects)) },
+              leadingIcon = {
+                Icon(
+                  Icons.Filled.Tune,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+              modifier = Modifier.testTag("dashboard_edit_subjects_chip"),
+            )
+            AssistChip(
+              onClick = onNavigateTutor,
+              label = { Text("Ask AI Tutor") },
+              leadingIcon = {
+                Icon(
+                  Icons.Filled.AutoAwesome,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+              },
+            )
+          }
         }
         if (subjectSummaries.isEmpty()) {
           Text(
@@ -550,7 +609,7 @@ private fun StudyProgressRing(
       style = MaterialTheme.typography.titleMedium,
       fontFamily = MonoFontFamily,
       fontWeight = FontWeight.Bold,
-      color = Color.White,
+      color = MaterialTheme.colorScheme.onPrimary,
     )
   }
 }

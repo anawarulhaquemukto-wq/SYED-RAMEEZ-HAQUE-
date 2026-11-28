@@ -48,6 +48,10 @@ data class UserProfile(
   val totalQuizzesCompleted: Long = 0L,
   val totalStudyMinutes: Long = 0L,
   val streakDays: Long = 1L,
+  val longestStreakDays: Long = 1L,
+  val lastStudyEpochDay: Long = 0L,
+  val todayStudyMinutes: Long = 0L,
+  val recentStudyEpochDays: List<Long> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -180,6 +184,40 @@ data class SharedFlashcard(
   val front: String = "",
   val back: String = "",
   val subject: String = "",
+  val memberUids: List<String> = emptyList(),
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupQuizChallenge(
+  @DocumentId val id: String = "",
+  val sessionId: String = "",
+  val authorId: String = "",
+  val authorName: String = "",
+  val subject: String = "",
+  val topic: String = "",
+  val question: String = "",
+  val options: List<String> = emptyList(),
+  val correctIndex: Long = 0L,
+  val explanation: String = "",
+  val difficulty: Long = 2L,
+  val memberUids: List<String> = emptyList(),
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class GroupQuizResponse(
+  @DocumentId val id: String = "",
+  val sessionId: String = "",
+  val challengeId: String = "",
+  val responderId: String = "",
+  val responderName: String = "",
+  val selectedIndex: Long = 0L,
+  val isCorrect: Boolean = false,
   val memberUids: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,

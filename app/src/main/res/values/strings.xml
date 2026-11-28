@@ -24,4 +24,19 @@
     <string name="cd_copy_message">Copy tutor response</string>
     <string name="cd_close_tutor_sheet">Close AI tutor chat</string>
     <string name="ask_ai_tutor">Ask AI Tutor</string>
+    <string name="preferences_title_onboarding">Set Up Your Grade &amp; Subjects</string>
+    <string name="preferences_title_edit">Grade &amp; Subject Preferences</string>
+    <string name="preferences_subtitle">Choose your class (1–12) and subjects. StudyPulse saves your preferences to Firestore and adapts flashcards, quizzes, and AI tutoring to match.</string>
+    <string name="preferences_save_onboarding">Save &amp; Start Studying</string>
+    <string name="preferences_save_changes">Save Preferences</string>
+    <string name="preferences_edit_subjects">Edit Class &amp; Subjects</string>
+    <string name="cd_switch_to_light_mode">Switch to light mode</string>
+    <string name="cd_switch_to_dark_mode">Switch to night dark mode</string>
+    <string name="theme_card_title">Appearance &amp; Eye Comfort</string>
+    <string name="theme_card_subtitle_dark">Night Dark mode active to reduce eye strain</string>
+    <string name="theme_card_subtitle_light">Daylight mode active — switch anytime for night study</string>
+    <string name="streak_live_badge">LIVE</string>
+    <string name="streak_check_in_cta">Study Check-In (+5m)</string>
+    <string name="streak_boost_cta">Log +5m Focus</string>
+    <string name="cd_streak_flame">Daily study streak flame</string>
 </resources>
