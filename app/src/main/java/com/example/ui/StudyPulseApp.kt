@@ -56,6 +56,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.core.AppThemeMode
+import com.example.core.StreakDateUtils
 import com.example.core.signOut
 import com.example.data.AiTutorRepository
 import com.example.data.StudyRepository
@@ -159,7 +160,10 @@ fun StudyPulseMain(
   val isGeneratingGroupQuiz by viewModel.isGeneratingGroupQuiz.collectAsStateWithLifecycle()
   val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
   val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
-  val liveStreak by viewModel.liveStreak.collectAsStateWithLifecycle()
+  val subjectStreaksState by viewModel.subjectStreaksState.collectAsStateWithLifecycle()
+  val availableDashboardSubjects by viewModel.availableDashboardSubjects.collectAsStateWithLifecycle()
+  val selectedDashboardSubject by viewModel.selectedDashboardSubject.collectAsStateWithLifecycle()
+  val filteredLiveStreak by viewModel.filteredLiveStreak.collectAsStateWithLifecycle()
   val isLoggingStreakPulse by viewModel.isLoggingStreakPulse.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -288,9 +292,15 @@ fun StudyPulseMain(
               quizResults = (quizResultsState as? UiState.Success)?.data.orEmpty(),
               subjectSummaries = subjectSummaries,
               studyPlanState = studyPlanState,
-              liveStreak = liveStreak,
+              subjectStreaks = (subjectStreaksState as? UiState.Success)?.data.orEmpty(),
+              availableSubjects = availableDashboardSubjects,
+              selectedSubject = selectedDashboardSubject,
+              onSelectSubject = { viewModel.selectDashboardSubject(it) },
+              liveStreak = filteredLiveStreak,
               isLoggingStreakPulse = isLoggingStreakPulse,
-              onLogDailyStudyPulse = { viewModel.logDailyStudyPulse() },
+              onLogDailyStudyPulse = {
+                viewModel.logDailyStudyPulse(subject = selectedDashboardSubject)
+              },
               isDarkTheme = isDarkTheme,
               onToggleTheme = onToggleTheme,
               onEditProfile = {
@@ -318,6 +328,19 @@ fun StudyPulseMain(
                     navigateToTab(StudyRoutes.TUTOR)
                   }
                 }
+              },
+              onStartSubjectQuiz = { subj ->
+                preselectedQuizSubject =
+                  if (StreakDateUtils.isConcreteSubject(subj)) subj else null
+                preselectedQuizTopic = null
+                viewModel.resetQuizSession()
+                navigateToTab(StudyRoutes.QUIZ)
+              },
+              onDrillWeakTopic = { subj, topic ->
+                preselectedQuizSubject = subj
+                preselectedQuizTopic = topic
+                viewModel.resetQuizSession()
+                navigateToTab(StudyRoutes.QUIZ)
               },
               onNavigateCards = { navigateToTab(StudyRoutes.CARDS) },
               onNavigateQuiz = { navigateToTab(StudyRoutes.QUIZ) },

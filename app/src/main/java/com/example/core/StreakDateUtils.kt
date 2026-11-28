@@ -19,10 +19,30 @@ data class LiveStreakSnapshot(
   val milestoneLabel: String,
   val statusMessage: String,
   val weekNodes: List<StreakDayNode>,
+  val subjectLabel: String? = null,
+  val totalSubjectMinutes: Int? = null,
 )
 
 object StreakDateUtils {
   private const val MILLIS_PER_DAY = 86_400_000L
+  const val ALL_SUBJECTS_FILTER = "All Subjects"
+
+  fun isConcreteSubject(subject: String?): Boolean {
+    val clean = subject?.trim().orEmpty()
+    return clean.isNotEmpty() &&
+      !clean.equals(ALL_SUBJECTS_FILTER, ignoreCase = true) &&
+      !clean.equals("All", ignoreCase = true) &&
+      !clean.equals("General", ignoreCase = true)
+  }
+
+  fun subjectDocKey(subject: String): String =
+    subject
+      .trim()
+      .lowercase()
+      .replace(Regex("[^a-z0-9]+"), "_")
+      .trim('_')
+      .ifBlank { "general" }
+      .take(64)
 
   fun currentLocalEpochDay(
     nowMillis: Long = System.currentTimeMillis(),
@@ -90,6 +110,42 @@ object StreakDateUtils {
     )
   }
 
+  fun computeHistoricalStreakFromDays(
+    epochDays: List<Long>,
+    todayEpochDay: Long = currentLocalEpochDay(),
+  ): Pair<Long, Long> {
+    val sorted = epochDays.filter { it > 0L }.distinct().sorted()
+    if (sorted.isEmpty()) return 0L to 0L
+
+    var longest = 1L
+    var run = 1L
+    for (i in 1 until sorted.size) {
+      if (sorted[i] == sorted[i - 1] + 1L) {
+        run += 1L
+        if (run > longest) longest = run
+      } else {
+        run = 1L
+      }
+    }
+
+    val daySet = sorted.toHashSet()
+    val anchorDay =
+      when {
+        todayEpochDay in daySet -> todayEpochDay
+        (todayEpochDay - 1L) in daySet -> todayEpochDay - 1L
+        else -> null
+      }
+    var current = 0L
+    if (anchorDay != null) {
+      var cursor = anchorDay
+      while (cursor in daySet) {
+        current += 1L
+        cursor -= 1L
+      }
+    }
+    return current to maxOf(longest, current)
+  }
+
   fun buildLiveSnapshot(
     rawStreakDays: Long,
     rawLongestStreakDays: Long,
@@ -98,7 +154,10 @@ object StreakDateUtils {
     dailyGoalMinutes: Long,
     recentStudyEpochDays: List<Long>,
     todayEpochDay: Long = currentLocalEpochDay(),
+    subjectLabel: String? = null,
+    totalSubjectMinutes: Long? = null,
   ): LiveStreakSnapshot {
+    val cleanSubject = subjectLabel?.trim()?.takeIf { it.isNotEmpty() && it != ALL_SUBJECTS_FILTER }
     val goalMins = dailyGoalMinutes.coerceAtLeast(5L).toInt()
     val studiedToday =
       lastStudyEpochDay == todayEpochDay || todayEpochDay in recentStudyEpochDays
@@ -106,13 +165,15 @@ object StreakDateUtils {
       when {
         studiedToday -> rawStreakDays.coerceAtLeast(1L).toInt()
         lastStudyEpochDay == todayEpochDay - 1L -> rawStreakDays.coerceAtLeast(1L).toInt()
-        lastStudyEpochDay == 0L -> rawStreakDays.coerceAtLeast(1L).toInt()
+        lastStudyEpochDay == 0L && cleanSubject == null -> rawStreakDays.coerceAtLeast(1L).toInt()
+        lastStudyEpochDay == 0L -> rawStreakDays.coerceAtLeast(0L).toInt()
         else -> 0
       }
     val effectiveTodayMinutes =
       if (lastStudyEpochDay == todayEpochDay) rawTodayMinutes.coerceAtLeast(0L).toInt() else 0
+    val minBest = if (cleanSubject == null) 1 else 0
     val bestStreak =
-      maxOf(rawLongestStreakDays.toInt(), effectiveStreak, rawStreakDays.toInt()).coerceAtLeast(1)
+      maxOf(rawLongestStreakDays.toInt(), effectiveStreak, rawStreakDays.toInt()).coerceAtLeast(minBest)
 
     val completedSet =
       buildSet {
@@ -143,15 +204,28 @@ object StreakDateUtils {
 
     val remainingMins = (goalMins - effectiveTodayMinutes).coerceAtLeast(0)
     val statusMsg =
-      when {
-        !studiedToday && effectiveStreak > 0 ->
-          "Study today to extend your streak to ${effectiveStreak + 1} days!"
-        !studiedToday ->
-          "Complete a quick study pulse today to ignite Day 1 of your streak!"
-        remainingMins > 0 ->
-          "Today's streak is locked in! $remainingMins min left to reach your daily goal."
-        else ->
-          "Daily goal crushed! Keep the momentum glowing strong."
+      if (cleanSubject != null) {
+        when {
+          !studiedToday && effectiveStreak > 0 ->
+            "Study $cleanSubject today to extend this streak to ${effectiveStreak + 1} days!"
+          !studiedToday ->
+            "Log a $cleanSubject pulse, quiz, or card review today to start your subject streak!"
+          remainingMins > 0 ->
+            "Today's $cleanSubject streak is locked in! $remainingMins min left toward your daily goal."
+          else ->
+            "$cleanSubject daily target complete — awesome subject mastery!"
+        }
+      } else {
+        when {
+          !studiedToday && effectiveStreak > 0 ->
+            "Study today to extend your streak to ${effectiveStreak + 1} days!"
+          !studiedToday ->
+            "Complete a quick study pulse today to ignite Day 1 of your streak!"
+          remainingMins > 0 ->
+            "Today's streak is locked in! $remainingMins min left to reach your daily goal."
+          else ->
+            "Daily goal crushed! Keep the momentum glowing strong."
+        }
       }
 
     return LiveStreakSnapshot(
@@ -163,6 +237,8 @@ object StreakDateUtils {
       milestoneLabel = milestone,
       statusMessage = statusMsg,
       weekNodes = weekNodes,
+      subjectLabel = cleanSubject,
+      totalSubjectMinutes = totalSubjectMinutes?.coerceAtLeast(0L)?.toInt(),
     )
   }
 }

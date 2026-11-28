@@ -178,7 +178,31 @@ fun VisualStreakCounterCard(
             }
           }
 
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color =
+                if (streak.subjectLabel != null)
+                  MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+              modifier = Modifier.testTag("streak_subject_scope_badge"),
+            ) {
+              Text(
+                text =
+                  if (streak.subjectLabel != null) "${streak.subjectLabel.uppercase()} STREAK"
+                  else "ALL SUBJECTS",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                color =
+                  if (streak.subjectLabel != null) MaterialTheme.colorScheme.onPrimaryContainer
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              )
+            }
+
             Row(
               verticalAlignment = Alignment.Bottom,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -200,8 +224,14 @@ fun VisualStreakCounterCard(
                 modifier = Modifier.padding(bottom = 5.dp),
               )
             }
+            val milestoneLine =
+              if (streak.subjectLabel != null && streak.totalSubjectMinutes != null) {
+                "${streak.milestoneLabel} · ${streak.totalSubjectMinutes}m total"
+              } else {
+                streak.milestoneLabel
+              }
             Text(
-              text = streak.milestoneLabel,
+              text = milestoneLine,
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.secondary,
               maxLines = 1,
@@ -286,6 +316,7 @@ fun VisualStreakCounterCard(
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.weight(1f),
           ) {
             Icon(
               imageVector = Icons.Filled.Schedule,
@@ -294,9 +325,13 @@ fun VisualStreakCounterCard(
               modifier = Modifier.size(15.dp),
             )
             Text(
-              text = "Today's Study Pulse",
+              text =
+                if (streak.subjectLabel != null) "Today's ${streak.subjectLabel} Pulse"
+                else "Today's Study Pulse",
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
           Text(
@@ -326,6 +361,13 @@ fun VisualStreakCounterCard(
       }
 
       // Motivational Actions
+      val checkInLabel =
+        if (streak.subjectLabel != null) "Check In ${streak.subjectLabel} (+5m)"
+        else stringResource(R.string.streak_check_in_cta)
+      val boostLabel =
+        if (streak.subjectLabel != null) "Log +5m ${streak.subjectLabel}"
+        else stringResource(R.string.streak_boost_cta)
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -356,7 +398,7 @@ fun VisualStreakCounterCard(
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              text = stringResource(R.string.streak_check_in_cta),
+              text = checkInLabel,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -378,7 +420,7 @@ fun VisualStreakCounterCard(
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              text = stringResource(R.string.streak_boost_cta),
+              text = boostLabel,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -411,7 +453,10 @@ fun VisualStreakCounterCard(
               modifier = Modifier.size(16.dp),
             )
             Text(
-              text = "Daily study target complete — awesome consistency!",
+              text =
+                if (streak.subjectLabel != null)
+                  "${streak.subjectLabel} daily goal complete — awesome consistency!"
+                else "Daily study target complete — awesome consistency!",
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onSecondaryContainer,
             )

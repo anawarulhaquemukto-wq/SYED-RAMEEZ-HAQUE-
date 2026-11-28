@@ -39,4 +39,8 @@
     <string name="streak_check_in_cta">Study Check-In (+5m)</string>
     <string name="streak_boost_cta">Log +5m Focus</string>
     <string name="cd_streak_flame">Daily study streak flame</string>
+    <string name="dashboard_all_subjects">All Subjects</string>
+    <string name="dashboard_filter_label">Filter Streak &amp; Analytics</string>
+    <string name="dashboard_analytics_title">Progress Analytics</string>
+    <string name="dashboard_open_full_analytics">Full Analytics</string>
 </resources>

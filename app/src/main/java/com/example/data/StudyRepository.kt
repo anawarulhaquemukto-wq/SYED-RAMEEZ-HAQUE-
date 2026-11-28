@@ -17,6 +17,7 @@ import com.example.model.QuizResult
 import com.example.model.SharedFlashcard
 import com.example.model.StudyMode
 import com.example.model.StudySession
+import com.example.model.SubjectStreak
 import com.example.model.TutorMessage
 import com.example.model.UserProfile
 import com.google.firebase.Firebase
@@ -209,29 +210,119 @@ class StudyRepository(
     )
   }
 
-  suspend fun recordDailyStudyPulse(userId: String, addedMinutes: Long = 5L): Result<Unit> {
+  private fun buildSubjectStreakWrite(
+    uid: String,
+    subject: String,
+    subjectSnap: DocumentSnapshot?,
+    addedMinutes: Long,
+  ): Pair<Map<String, Any>, Boolean> {
+    val today = StreakDateUtils.currentLocalEpochDay()
+    val exists = subjectSnap != null && subjectSnap.exists()
+    val prevStreak = subjectSnap?.getLong("streakDays") ?: 0L
+    val prevLongest = subjectSnap?.getLong("longestStreakDays") ?: prevStreak
+    val prevLastDay = subjectSnap?.getLong("lastStudyEpochDay") ?: 0L
+    val prevTodayMinutes = subjectSnap?.getLong("todayStudyMinutes") ?: 0L
+    val prevTotalMinutes = subjectSnap?.getLong("totalStudyMinutes") ?: 0L
+    val prevRecentDays =
+      (subjectSnap?.get("recentStudyEpochDays") as? List<*>)
+        ?.mapNotNull { (it as? Number)?.toLong() }
+        .orEmpty()
+
+    val computed =
+      StreakDateUtils.computeNextStreakMetrics(
+        prevStreakDays = prevStreak,
+        prevLongestStreakDays = prevLongest,
+        prevLastStudyEpochDay = prevLastDay,
+        prevTodayMinutes = prevTodayMinutes,
+        prevRecentDays = prevRecentDays,
+        addedMinutes = addedMinutes,
+        todayEpochDay = today,
+      )
+    val cleanSubject = subject.trim().take(40)
+    val nextTotalMinutes = (prevTotalMinutes.coerceAtLeast(0L) + addedMinutes.coerceAtLeast(0L))
+
+    return if (!exists) {
+      mapOf(
+        "userId" to uid,
+        "subject" to cleanSubject,
+        "streakDays" to computed.streakDays,
+        "longestStreakDays" to computed.longestStreakDays,
+        "lastStudyEpochDay" to computed.lastStudyEpochDay,
+        "todayStudyMinutes" to computed.todayStudyMinutes,
+        "totalStudyMinutes" to nextTotalMinutes,
+        "recentStudyEpochDays" to computed.recentStudyEpochDays,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp(),
+      ) to true
+    } else {
+      mapOf(
+        "subject" to cleanSubject,
+        "streakDays" to computed.streakDays,
+        "longestStreakDays" to computed.longestStreakDays,
+        "lastStudyEpochDay" to computed.lastStudyEpochDay,
+        "todayStudyMinutes" to computed.todayStudyMinutes,
+        "totalStudyMinutes" to nextTotalMinutes,
+        "recentStudyEpochDays" to computed.recentStudyEpochDays,
+        "updatedAt" to FieldValue.serverTimestamp(),
+      ) to false
+    }
+  }
+
+  fun observeSubjectStreaks(userId: String): Flow<List<SubjectStreak>> = flow {
+    val uid = requireUserId()
+    check(uid == userId)
+    val path = "users/$userId/subjectStreaks"
+    emitAll(
+      db.collection("users")
+        .document(userId)
+        .collection("subjectStreaks")
+        .snapshots()
+        .map { snap ->
+          snap.toObjects(SubjectStreak::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        }
+        .logFirestoreErrors(uid, OperationType.LIST, path)
+    )
+  }
+
+  suspend fun recordDailyStudyPulse(
+    userId: String,
+    addedMinutes: Long = 5L,
+    subject: String? = null,
+  ): Result<Unit> {
     val userRef = db.collection("users").document(userId)
+    val concreteSubject = subject?.trim()?.take(40)?.takeIf { StreakDateUtils.isConcreteSubject(it) }
+    val subjectRef =
+      concreteSubject?.let {
+        userRef.collection("subjectStreaks").document(StreakDateUtils.subjectDocKey(it))
+      }
     return try {
       val uid = requireUserId()
       check(uid == userId)
       val safeAdded = addedMinutes.coerceIn(1L, 120L)
       db.runTransaction { tx ->
         val snap = tx.get(userRef)
-        if (!snap.exists()) return@runTransaction null
-        val updates =
-          buildUserStreakUpdateMap(snap, safeAdded) +
-            mapOf(
-              "totalStudyMinutes" to FieldValue.increment(safeAdded),
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
-        tx.update(userRef, updates)
+        val subjectSnap = subjectRef?.let { tx.get(it) }
+        if (snap.exists()) {
+          val updates =
+            buildUserStreakUpdateMap(snap, safeAdded) +
+              mapOf(
+                "totalStudyMinutes" to FieldValue.increment(safeAdded),
+                "updatedAt" to FieldValue.serverTimestamp(),
+              )
+          tx.update(userRef, updates)
+        }
+        if (concreteSubject != null && subjectRef != null) {
+          val (payload, isCreate) =
+            buildSubjectStreakWrite(uid, concreteSubject, subjectSnap, safeAdded)
+          if (isCreate) tx.set(subjectRef, payload) else tx.update(subjectRef, payload)
+        }
         null
       }.await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+      handleFirestoreError(e, OperationType.UPDATE, subjectRef?.path ?: userRef.path)
       Result.failure(e)
     }
   }
@@ -448,7 +539,13 @@ class StudyRepository(
       val accuracy =
         if (totalReviews > 0L) ((totalCorrect * 100L) / totalReviews).coerceIn(0L, 100L) else 0L
 
+      val concreteSubject = deck.subject.trim().take(40).takeIf { StreakDateUtils.isConcreteSubject(it) }
+      val subjectRef =
+        concreteSubject?.let {
+          userRef.collection("subjectStreaks").document(StreakDateUtils.subjectDocKey(it))
+        }
       val userSnap = userRef.get().await()
+      val subjectSnap = subjectRef?.get()?.await()
       val batch = db.batch()
       batch.update(
         cardRef,
@@ -478,6 +575,10 @@ class StudyRepository(
               "updatedAt" to FieldValue.serverTimestamp(),
             ),
         )
+      }
+      if (concreteSubject != null && subjectRef != null) {
+        val (payload, isCreate) = buildSubjectStreakWrite(uid, concreteSubject, subjectSnap, 1L)
+        if (isCreate) batch.set(subjectRef, payload) else batch.update(subjectRef, payload)
       }
       batch.commit().await()
       Result.success(Unit)
@@ -550,13 +651,20 @@ class StudyRepository(
       val cleanWeak = weakTopics.map { it.trim().take(60) }.filter { it.isNotBlank() }.distinct().take(10)
       val addedMinutes = (durationSeconds / 60L).coerceAtLeast(1L)
 
+      val cleanSubject = subject.trim().ifBlank { "General" }.take(40)
+      val concreteSubject = cleanSubject.takeIf { StreakDateUtils.isConcreteSubject(it) }
+      val subjectRef =
+        concreteSubject?.let {
+          userRef.collection("subjectStreaks").document(StreakDateUtils.subjectDocKey(it))
+        }
       val userSnap = userRef.get().await()
+      val subjectSnap = subjectRef?.get()?.await()
       val batch = db.batch()
       batch.set(
         resultRef,
         mapOf(
           "userId" to uid,
-          "subject" to subject.trim().ifBlank { "General" }.take(40),
+          "subject" to cleanSubject,
           "topic" to topic.trim().ifBlank { "Mixed Review" }.take(80),
           "quizTitle" to quizTitle.trim().ifBlank { "Practice Quiz" }.take(100),
           "correctCount" to safeCorrect.toLong(),
@@ -579,6 +687,11 @@ class StudyRepository(
               "updatedAt" to FieldValue.serverTimestamp(),
             ),
         )
+      }
+      if (concreteSubject != null && subjectRef != null) {
+        val (payload, isCreate) =
+          buildSubjectStreakWrite(uid, concreteSubject, subjectSnap, addedMinutes)
+        if (isCreate) batch.set(subjectRef, payload) else batch.update(subjectRef, payload)
       }
       batch.commit().await()
       Result.success(Unit)
@@ -850,7 +963,7 @@ class StudyRepository(
         )
         .await()
       if (role != "model") {
-        recordDailyStudyPulse(uid, 1L)
+        recordDailyStudyPulse(uid, 1L, subject = subjectContext)
       }
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -1148,7 +1261,7 @@ class StudyRepository(
         )
         .await()
       if (kind != "system") {
-        recordDailyStudyPulse(uid, 1L)
+        recordDailyStudyPulse(uid, 1L, subject = session.subject)
       }
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -1191,7 +1304,7 @@ class StudyRepository(
           )
         )
         .await()
-      recordDailyStudyPulse(uid, 1L)
+      recordDailyStudyPulse(uid, 1L, subject = subject.trim().ifBlank { session.subject })
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -1355,7 +1468,7 @@ class StudyRepository(
           )
         )
         .await()
-      recordDailyStudyPulse(uid, 1L)
+      recordDailyStudyPulse(uid, 1L, subject = challenge.subject.ifBlank { session.subject })
       Result.success(isCorrect)
     } catch (e: CancellationException) {
       throw e

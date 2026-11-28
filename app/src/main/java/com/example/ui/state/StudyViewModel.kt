@@ -22,6 +22,7 @@ import com.example.model.SharedFlashcard
 import com.example.model.StudyMode
 import com.example.model.StudySession
 import com.example.model.SubjectProgressSummary
+import com.example.model.SubjectStreak
 import com.example.model.TutorMessage
 import com.example.model.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -125,6 +126,17 @@ class StudyViewModel(
 
   val studySessionsState: StateFlow<UiState<List<StudySession>>> =
     studyRepository.observeMyStudySessions(currentUserId).toUiStateFlow(label = "study sessions")
+
+  val subjectStreaksState: StateFlow<UiState<List<SubjectStreak>>> =
+    studyRepository.observeSubjectStreaks(currentUserId).toUiStateFlow(label = "subject streaks")
+
+  private val _selectedDashboardSubject = MutableStateFlow(StreakDateUtils.ALL_SUBJECTS_FILTER)
+  val selectedDashboardSubject: StateFlow<String> = _selectedDashboardSubject.asStateFlow()
+
+  fun selectDashboardSubject(subject: String) {
+    val clean = subject.trim().ifBlank { StreakDateUtils.ALL_SUBJECTS_FILTER }
+    _selectedDashboardSubject.value = clean
+  }
 
   // Active Deck selection & cards
   private val _selectedDeckId = MutableStateFlow<String?>(null)
@@ -355,6 +367,32 @@ class StudyViewModel(
         initialValue = emptyList(),
       )
 
+  val availableDashboardSubjects: StateFlow<List<String>> =
+    combine(profileState, decksState, quizResultsState, subjectStreaksState) {
+        profUi,
+        decksUi,
+        quizzesUi,
+        streaksUi ->
+        val profile = (profUi as? UiState.Success)?.data
+        val decks = (decksUi as? UiState.Success)?.data.orEmpty()
+        val quizzes = (quizzesUi as? UiState.Success)?.data.orEmpty()
+        val streaks = (streaksUi as? UiState.Success)?.data.orEmpty()
+        val combined =
+          (profile?.subjects.orEmpty() +
+              decks.map { it.subject } +
+              quizzes.map { it.subject } +
+              streaks.map { it.subject })
+            .map { it.trim() }
+            .filter { StreakDateUtils.isConcreteSubject(it) }
+            .distinctBy { it.lowercase() }
+        listOf(StreakDateUtils.ALL_SUBJECTS_FILTER) + combined
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue = listOf(StreakDateUtils.ALL_SUBJECTS_FILTER),
+      )
+
   val liveStreak: StateFlow<LiveStreakSnapshot> =
     profileState
       .map { profUi ->
@@ -367,6 +405,130 @@ class StudyViewModel(
           dailyGoalMinutes = profile?.dailyGoalMinutes ?: 30L,
           recentStudyEpochDays = profile?.recentStudyEpochDays.orEmpty(),
         )
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+        initialValue =
+          StreakDateUtils.buildLiveSnapshot(
+            rawStreakDays = 0L,
+            rawLongestStreakDays = 0L,
+            lastStudyEpochDay = 0L,
+            rawTodayMinutes = 0L,
+            dailyGoalMinutes = 30L,
+            recentStudyEpochDays = emptyList(),
+          ),
+      )
+
+  val filteredLiveStreak: StateFlow<LiveStreakSnapshot> =
+    combine(
+        combine(profileState, subjectStreaksState, selectedDashboardSubject) {
+          profUi,
+          streaksUi,
+          selectedSubject ->
+          Triple(profUi, streaksUi, selectedSubject)
+        },
+        combine(quizResultsState, tutorMessagesState, studySessionsState) {
+          quizzesUi,
+          tutorUi,
+          sessionsUi ->
+          Triple(quizzesUi, tutorUi, sessionsUi)
+        },
+      ) { (profUi, streaksUi, selectedSubject), (quizzesUi, tutorUi, sessionsUi) ->
+        val profile = (profUi as? UiState.Success)?.data
+        val goalMinutes = profile?.dailyGoalMinutes ?: 30L
+
+        if (!StreakDateUtils.isConcreteSubject(selectedSubject)) {
+          StreakDateUtils.buildLiveSnapshot(
+            rawStreakDays = profile?.streakDays ?: 0L,
+            rawLongestStreakDays = profile?.longestStreakDays ?: (profile?.streakDays ?: 0L),
+            lastStudyEpochDay = profile?.lastStudyEpochDay ?: 0L,
+            rawTodayMinutes = profile?.todayStudyMinutes ?: 0L,
+            dailyGoalMinutes = goalMinutes,
+            recentStudyEpochDays = profile?.recentStudyEpochDays.orEmpty(),
+          )
+        } else {
+          val today = StreakDateUtils.currentLocalEpochDay()
+          val subjectKey = StreakDateUtils.subjectDocKey(selectedSubject)
+          val stored =
+            (streaksUi as? UiState.Success)?.data?.firstOrNull {
+              it.id == subjectKey || it.subject.equals(selectedSubject, ignoreCase = true)
+            }
+
+          val matchingQuizzes =
+            (quizzesUi as? UiState.Success)?.data.orEmpty().filter {
+              it.subject.equals(selectedSubject, ignoreCase = true)
+            }
+          val matchingTutor =
+            (tutorUi as? UiState.Success)?.data.orEmpty().filter {
+              it.role == "user" && it.subjectContext.equals(selectedSubject, ignoreCase = true)
+            }
+          val matchingSessions =
+            (sessionsUi as? UiState.Success)?.data.orEmpty().filter {
+              it.subject.equals(selectedSubject, ignoreCase = true)
+            }
+
+          val derivedDays =
+            (matchingQuizzes.mapNotNull { q ->
+                q.createdAt?.toDate()?.time?.let { StreakDateUtils.currentLocalEpochDay(it) }
+              } +
+                matchingTutor.mapNotNull { m ->
+                  m.createdAt?.toDate()?.time?.let { StreakDateUtils.currentLocalEpochDay(it) }
+                } +
+                matchingSessions.mapNotNull { s ->
+                  (s.updatedAt ?: s.createdAt)?.toDate()?.time?.let {
+                    StreakDateUtils.currentLocalEpochDay(it)
+                  }
+                })
+              .filter { it > 0L }
+
+          val mergedRecentDays =
+            (stored?.recentStudyEpochDays.orEmpty() + derivedDays)
+              .filter { it > 0L }
+              .distinct()
+              .sorted()
+              .takeLast(14)
+
+          if (stored != null) {
+            StreakDateUtils.buildLiveSnapshot(
+              rawStreakDays = stored.streakDays,
+              rawLongestStreakDays = stored.longestStreakDays,
+              lastStudyEpochDay = stored.lastStudyEpochDay,
+              rawTodayMinutes = stored.todayStudyMinutes,
+              dailyGoalMinutes = goalMinutes,
+              recentStudyEpochDays = mergedRecentDays,
+              todayEpochDay = today,
+              subjectLabel = selectedSubject,
+              totalSubjectMinutes = stored.totalStudyMinutes,
+            )
+          } else {
+            val (histCurrent, histLongest) =
+              StreakDateUtils.computeHistoricalStreakFromDays(mergedRecentDays, today)
+            val todayQuizMins =
+              matchingQuizzes
+                .filter { q ->
+                  q.createdAt?.toDate()?.time?.let {
+                    StreakDateUtils.currentLocalEpochDay(it) == today
+                  } == true
+                }
+                .sumOf { (it.durationSeconds / 60L).coerceAtLeast(1L) }
+            val lastDerivedDay = mergedRecentDays.maxOrNull() ?: 0L
+            val totalHistMins =
+              matchingQuizzes.sumOf { (it.durationSeconds / 60L).coerceAtLeast(1L) }
+
+            StreakDateUtils.buildLiveSnapshot(
+              rawStreakDays = histCurrent,
+              rawLongestStreakDays = histLongest,
+              lastStudyEpochDay = lastDerivedDay,
+              rawTodayMinutes = todayQuizMins,
+              dailyGoalMinutes = goalMinutes,
+              recentStudyEpochDays = mergedRecentDays,
+              todayEpochDay = today,
+              subjectLabel = selectedSubject,
+              totalSubjectMinutes = totalHistMins,
+            )
+          }
+        }
       }
       .stateIn(
         scope = viewModelScope,
@@ -471,17 +633,34 @@ class StudyViewModel(
   private val _isLoggingStreakPulse = MutableStateFlow(false)
   val isLoggingStreakPulse: StateFlow<Boolean> = _isLoggingStreakPulse.asStateFlow()
 
-  fun logDailyStudyPulse(minutes: Long = 5L) {
+  fun logDailyStudyPulse(
+    minutes: Long = 5L,
+    subject: String? = _selectedDashboardSubject.value,
+  ) {
     if (_isLoggingStreakPulse.value) return
     viewModelScope.launch {
       _isLoggingStreakPulse.value = true
-      val alreadyStudiedToday = liveStreak.value.studiedToday
+      val concreteSubject =
+        subject?.trim()?.takeIf { StreakDateUtils.isConcreteSubject(it) }
+      val alreadyStudiedToday = filteredLiveStreak.value.studiedToday
       studyRepository
-        .recordDailyStudyPulse(currentUserId, addedMinutes = minutes)
+        .recordDailyStudyPulse(
+          userId = currentUserId,
+          addedMinutes = minutes,
+          subject = concreteSubject,
+        )
         .onSuccess {
           _snackbarMessage.value =
-            if (!alreadyStudiedToday) "Streak ignited! +${minutes}m logged for today."
-            else "Logged +${minutes}m toward today's study goal!"
+            if (concreteSubject != null) {
+              if (!alreadyStudiedToday) {
+                "Ignited $concreteSubject streak! +${minutes}m logged."
+              } else {
+                "Logged +${minutes}m for $concreteSubject!"
+              }
+            } else {
+              if (!alreadyStudiedToday) "Streak ignited! +${minutes}m logged for today."
+              else "Logged +${minutes}m toward today's study goal!"
+            }
         }
         .onFailure { err ->
           _snackbarMessage.value = err.localizedMessage ?: "Could not update study streak."

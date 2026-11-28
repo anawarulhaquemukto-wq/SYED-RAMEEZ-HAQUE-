@@ -241,6 +241,27 @@
         "correctIndex", "explanation", "difficulty", "timesAnswered",
         "timesCorrect", "streak", "lastAnsweredAtMillis", "createdAt", "updatedAt"
       ]
+    },
+    "SubjectStreak": {
+      "title": "SubjectStreak",
+      "description": "Per-subject study streak and daily minutes tracked for a student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "subject": { "type": "string" },
+        "streakDays": { "type": "integer" },
+        "longestStreakDays": { "type": "integer" },
+        "lastStudyEpochDay": { "type": "integer" },
+        "todayStudyMinutes": { "type": "integer" },
+        "totalStudyMinutes": { "type": "integer" },
+        "recentStudyEpochDays": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "subject", "streakDays", "longestStreakDays", "lastStudyEpochDay",
+        "todayStudyMinutes", "totalStudyMinutes", "recentStudyEpochDays", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -267,6 +288,10 @@
     "/users/{userId}/questionBank/{questionId}": {
       "schema": { "$ref": "#/entities/QuizBankQuestion" },
       "description": "Student's adaptive quiz question bank stored in Firestore."
+    },
+    "/users/{userId}/subjectStreaks/{subjectKey}": {
+      "schema": { "$ref": "#/entities/SubjectStreak" },
+      "description": "Per-subject streak and daily minutes records for a student."
     },
     "/studySessions/{sessionId}": {
       "schema": { "$ref": "#/entities/StudySession" },

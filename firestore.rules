@@ -175,6 +175,18 @@ service cloud.firestore {
              data.memberUids[0] is string;
     }
 
+    function isValidSubjectStreak(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 40 &&
+             data.streakDays is int && data.streakDays >= 0 &&
+             data.longestStreakDays is int && data.longestStreakDays >= 0 &&
+             data.lastStudyEpochDay is int && data.lastStudyEpochDay >= 0 &&
+             data.todayStudyMinutes is int && data.todayStudyMinutes >= 0 &&
+             data.totalStudyMinutes is int && data.totalStudyMinutes >= 0 &&
+             data.recentStudyEpochDays is list && data.recentStudyEpochDays.size() <= 14 &&
+             (data.recentStudyEpochDays.size() == 0 || data.recentStudyEpochDays[0] is int);
+    }
+
     // --- USER PROFILE & PERSONAL DATA ---
 
     match /users/{userId} {
@@ -364,6 +376,41 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(questionId);
+      }
+
+      match /subjectStreaks/{subjectKey} {
+        allow get: if isOwner(userId) && isValidId(subjectKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(subjectKey) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'subject', 'streakDays', 'longestStreakDays',
+                           'lastStudyEpochDay', 'todayStudyMinutes', 'totalStudyMinutes',
+                           'recentStudyEpochDays', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'subject', 'streakDays', 'longestStreakDays',
+                           'lastStudyEpochDay', 'todayStudyMinutes', 'totalStudyMinutes',
+                           'recentStudyEpochDays', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidSubjectStreak(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(subjectKey) &&
+                         isValidSubjectStreak(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'subject', 'streakDays', 'longestStreakDays', 'lastStudyEpochDay',
+                           'todayStudyMinutes', 'totalStudyMinutes', 'recentStudyEpochDays', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(subjectKey);
       }
     }
 

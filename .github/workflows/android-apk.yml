@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish StudyPulse.apk as a downloadable GitHub Release'
+        description: 'Publish StudyPulse.apk under GitHub Release Assets'
         required: false
         default: true
         type: boolean
@@ -57,7 +57,7 @@ jobs:
       - name: Build StudyPulse APK
         run: gradle :app:assembleDebug --no-daemon
 
-      - name: Prepare downloadable APK files
+      - name: Prepare downloadable APK assets
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/StudyPulse.apk
@@ -96,25 +96,22 @@ jobs:
           else
             echo "tag=latest" >> "$GITHUB_OUTPUT"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -f latest "${GITHUB_SHA}"
-            git push -f origin latest
           fi
 
-      - name: Publish GitHub Release (Download StudyPulse)
+      - name: Publish GitHub Release with APK Assets
         if: steps.release_meta.outputs.should_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Download StudyPulse (${{ steps.release_meta.outputs.tag }})
           body: |
             ## Download StudyPulse (Class 1–12 Android App)
 
-            Click **`StudyPulse.apk`** below under **Assets** to download the app onto your Android device.
+            Download **`StudyPulse.apk`** below under **Assets** to install the app on your Android device.
 
             ### How to Install
-            1. Tap **`StudyPulse.apk`** below to download it.
+            1. Under **Assets**, tap **`StudyPulse.apk`** to download the installer.
             2. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
           files: dist/*.apk
           draft: false

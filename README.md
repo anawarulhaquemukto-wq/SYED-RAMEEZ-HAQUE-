@@ -1,31 +1,40 @@
 # StudyPulse (Class 1–12 Android App)
 
-> **Download the StudyPulse App (`StudyPulse.apk`)**
-> 1. On this GitHub repository page, click **Releases** on the right sidebar (labeled **Download StudyPulse (latest)**).
-> 2. Under **Assets**, tap **`StudyPulse.apk`** to download the Android installer directly to your phone or computer.
-> 3. Alternatively, open the **Actions** tab -> latest **Download StudyPulse APK** run -> **Download-StudyPulse-APK**.
+## Download StudyPulse APK on GitHub
 
-StudyPulse is a full Android study application built with Kotlin, Jetpack Compose, Material Design 3, Firebase Firestore, Credential Manager Google Sign-In, and Firebase AI Logic (Gemini).
+Choose either **Assets** option below to download `StudyPulse.apk` onto your Android device:
+
+1. **Direct Repository Assets Folder**: Open [`assets/StudyPulse.apk`](assets/StudyPulse.apk) (inside the [`assets/`](assets/) folder) and tap **Download raw file**.
+2. **GitHub Releases -> Assets**: Open **Releases** on the right sidebar (`Download StudyPulse (latest)`), expand **Assets**, and tap **`StudyPulse.apk`**.
+3. **GitHub Actions Build Artifact**: Open the **Actions** tab -> latest **Download StudyPulse APK** workflow run -> **Download-StudyPulse-APK**.
+
+### Installing on Android
+1. Download `StudyPulse.apk` using any option above.
+2. Open the APK file on your Android phone and allow **Install unknown apps** if prompted.
+
+---
+
+StudyPulse is a full Android study application built with Kotlin, Jetpack Compose, Material Design 3, Firebase Firestore, Credential Manager Google Sign-In, Jetpack DataStore, and Firebase AI Logic (Gemini).
 
 ## Included Features
-- **Class 1–12 Personalization**: Grade-level and subject customization, study mode preferences, and personalized AI study plans.
+- **Class 1–12 Personalization**: Dedicated grade (Class 1–12) and subject preferences screen synced to Cloud Firestore, with study mode and daily goal settings.
+- **Real-Time Daily Streak Counter**: Live dashboard streak tracker with animated flame, 7-day completion strip, and daily study goal progress bar.
+- **Global Light & Night Dark Theme**: Persistent one-tap theme toggle across every screen for comfortable daylight or late-night study sessions.
 - **Flashcards & Spaced Repetition**: Create decks manually or generate decks with AI, track mastery, and ask the AI tutor directly from any card.
 - **Adaptive Quizzes**: Pulls from your Firestore question bank and AI generator with dynamic difficulty scaling and immediate feedback.
-- **AI Tutor Chat**: Streaming conversational tutor tailored to your class level, subjects, and weak topics.
-- **Progress Analytics**: Interactive charts for quiz trends, subject mastery, and difficulty breakdown.
-- **Group Study Sessions**: Real-time collaborative study rooms and shared flashcards.
+- **Study Groups**: Collaborative Firestore study rooms with shared study notes, real-time group quiz challenges + scoreboard, shared flashcards, and synchronized timers.
+- **AI Tutor & Progress Analytics**: Streaming conversational tutor and interactive mastery charts.
 
 ## Pushing From Google AI Studio to GitHub
 1. Open the **Settings** menu in AI Studio.
-2. Click **Push to GitHub** to upload this entire project to your GitHub repository.
-3. Once pushed, GitHub Actions (`.github/workflows/android-apk.yml`) automatically builds `StudyPulse.apk` and creates the **Download StudyPulse (latest)** release on your repository's **Releases** sidebar.
-   *(You can also export an APK/AAB or ZIP directly from the AI Studio **Settings** menu.)*
+2. Click **Push to GitHub** to upload the full project (including `assets/StudyPulse.apk`) to your GitHub repository.
+3. GitHub Actions (`.github/workflows/android-apk.yml`) also automatically rebuilds `StudyPulse.apk` on every push and attaches it under **Releases -> Assets**.
 
 ## Opening Locally in Android Studio
 Clone your GitHub repository and open the root folder in Android Studio. Gradle (`9.3.1` via `gradle/wrapper/gradle-wrapper.properties`) and `app/google-services.json` are already included in the repository.
 
 ## Optional: Signed Release APK on GitHub
-To also attach `StudyPulse-release.apk` to the GitHub Release, add these **Repository Secrets** in GitHub (**Settings -> Secrets and variables -> Actions**):
+To also attach `StudyPulse-release.apk` under **Releases -> Assets**, add these **Repository Secrets** in GitHub (**Settings -> Secrets and variables -> Actions**):
 - `KEYSTORE_BASE64`: Base64-encoded `.jks` upload keystore (with key alias `upload`)
 - `STORE_PASSWORD`: Keystore password
 - `KEY_PASSWORD`: Key password

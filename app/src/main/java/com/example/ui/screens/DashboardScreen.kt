@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Psychology
@@ -36,8 +41,6 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,6 +54,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +80,9 @@ import com.example.model.QuizResult
 import com.example.model.StudyMode
 import com.example.model.StudyRecommendation
 import com.example.model.SubjectProgressSummary
+import com.example.model.SubjectStreak
 import com.example.model.UserProfile
+import com.example.ui.components.DashboardProgressAnalyticsCard
 import com.example.ui.components.ThemeToggleIconButton
 import com.example.ui.components.VisualStreakCounterCard
 import com.example.ui.state.AsyncState
@@ -89,6 +96,10 @@ fun DashboardScreen(
   quizResults: List<QuizResult>,
   subjectSummaries: List<SubjectProgressSummary>,
   studyPlanState: AsyncState<PersonalizedStudyPlan>,
+  subjectStreaks: List<SubjectStreak> = emptyList(),
+  availableSubjects: List<String> = listOf(StreakDateUtils.ALL_SUBJECTS_FILTER),
+  selectedSubject: String = StreakDateUtils.ALL_SUBJECTS_FILTER,
+  onSelectSubject: (String) -> Unit = {},
   liveStreak: LiveStreakSnapshot =
     StreakDateUtils.buildLiveSnapshot(
       rawStreakDays = profile?.streakDays ?: 0L,
@@ -107,6 +118,8 @@ fun DashboardScreen(
   onSelectStudyMode: (StudyMode) -> Unit,
   onRefreshStudyPlan: () -> Unit,
   onLaunchRecommendation: (StudyRecommendation) -> Unit,
+  onStartSubjectQuiz: (String) -> Unit = { _ -> },
+  onDrillWeakTopic: (String, String) -> Unit = { _, _ -> },
   onNavigateCards: () -> Unit,
   onNavigateQuiz: () -> Unit,
   onNavigateGroups: () -> Unit,
@@ -115,8 +128,32 @@ fun DashboardScreen(
   modifier: Modifier = Modifier,
 ) {
   val selectedMode = StudyMode.fromKey(profile?.preferredStudyMode)
-  val totalCards = decks.sumOf { it.cardCount.toInt() }
-  val masteredCards = decks.sumOf { it.masteredCount.toInt() }
+  val isFiltered = StreakDateUtils.isConcreteSubject(selectedSubject)
+
+  val filteredDecks =
+    remember(decks, selectedSubject, isFiltered) {
+      if (!isFiltered) decks
+      else decks.filter { it.subject.equals(selectedSubject, ignoreCase = true) }
+    }
+  val filteredQuizzes =
+    remember(quizResults, selectedSubject, isFiltered) {
+      if (!isFiltered) quizResults
+      else quizResults.filter { it.subject.equals(selectedSubject, ignoreCase = true) }
+    }
+  val filteredSummaries =
+    remember(subjectSummaries, selectedSubject, isFiltered) {
+      if (!isFiltered) subjectSummaries
+      else subjectSummaries.filter { it.subject.equals(selectedSubject, ignoreCase = true) }
+    }
+  val subjectStreakDaysByKey =
+    remember(subjectStreaks) {
+      subjectStreaks.associate { s ->
+        StreakDateUtils.subjectDocKey(s.subject.ifBlank { s.id }) to s.streakDays.toInt()
+      }
+    }
+
+  val totalCards = filteredDecks.sumOf { it.cardCount.toInt() }
+  val masteredCards = filteredDecks.sumOf { it.masteredCount.toInt() }
   val dailyGoal = (liveStreak.dailyGoalMinutes).coerceAtLeast(1)
   val goalRatio = (liveStreak.todayStudyMinutes.toFloat() / dailyGoal.toFloat()).coerceIn(0f, 1f)
 
@@ -195,7 +232,70 @@ fun DashboardScreen(
       }
     }
 
-    // Real-Time Visual Streak Counter Card
+    // Subject Filter Strip (controls both Streak View and Progress Analytics)
+    if (availableSubjects.size > 1) {
+      item {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.FilterList,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = stringResource(R.string.dashboard_filter_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            if (isFiltered) {
+              Text(
+                text = selectedSubject,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = MonoFontFamily,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+
+          LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("dashboard_subject_filter_strip"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(availableSubjects, key = { it }) { subject ->
+              val selected = selectedSubject.equals(subject, ignoreCase = true)
+              val chipKey =
+                if (subject == StreakDateUtils.ALL_SUBJECTS_FILTER) "all_subjects"
+                else StreakDateUtils.subjectDocKey(subject)
+              FilterChip(
+                selected = selected,
+                onClick = { onSelectSubject(subject) },
+                label = { Text(subject, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors =
+                  FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  ),
+                modifier = Modifier.testTag("subject_filter_chip_$chipKey"),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Real-Time Visual Streak Counter Card (scoped to active subject filter)
     item {
       VisualStreakCounterCard(
         streak = liveStreak,
@@ -260,17 +360,29 @@ fun DashboardScreen(
                 )
                 Text(
                   text =
-                    if (liveStreak.currentStreakDays > 0)
-                      "${liveStreak.currentStreakDays}-day streak · Best ${liveStreak.longestStreakDays}d"
-                    else "Ready to ignite Day 1",
+                    when {
+                      isFiltered && liveStreak.currentStreakDays > 0 ->
+                        "${liveStreak.currentStreakDays}-day $selectedSubject streak · Best ${liveStreak.longestStreakDays}d"
+                      isFiltered -> "Start $selectedSubject Day 1 streak"
+                      liveStreak.currentStreakDays > 0 ->
+                        "${liveStreak.currentStreakDays}-day streak · Best ${liveStreak.longestStreakDays}d"
+                      else -> "Ready to ignite Day 1"
+                    },
                   style = MaterialTheme.typography.labelLarge,
                   color = MaterialTheme.colorScheme.tertiaryContainer,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
               Text(
-                text = "${profile?.totalCardsReviewed ?: 0} cards · ${quizResults.size} quizzes",
+                text =
+                  if (isFiltered)
+                    "$selectedSubject · ${filteredDecks.size} decks · ${filteredQuizzes.size} quizzes"
+                  else "${profile?.totalCardsReviewed ?: 0} cards · ${quizResults.size} quizzes",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
               Text(
                 text = "Mastery: $masteredCards / $totalCards cards · Today ${liveStreak.todayStudyMinutes}/${dailyGoal}m",
@@ -281,6 +393,20 @@ fun DashboardScreen(
           }
         }
       }
+    }
+
+    // Filtered Study Progress Analytics Card
+    item {
+      DashboardProgressAnalyticsCard(
+        selectedSubject = selectedSubject,
+        filteredDecks = filteredDecks,
+        filteredQuizzes = filteredQuizzes,
+        onOpenFullAnalytics = onNavigateProgress,
+        onStartSubjectQuiz = { subj ->
+          if (StreakDateUtils.isConcreteSubject(subj)) onStartSubjectQuiz(subj) else onNavigateQuiz()
+        },
+        onDrillWeakTopic = onDrillWeakTopic,
+      )
     }
 
     // Choose How To Study Effectively + AI Personalized Plan
@@ -527,21 +653,40 @@ fun DashboardScreen(
             )
           }
         }
-        if (subjectSummaries.isEmpty()) {
+        if (filteredSummaries.isEmpty()) {
           Text(
-            text = "Add subjects in your profile to track mastery across your classes.",
+            text =
+              if (isFiltered)
+                "No decks or quizzes logged for $selectedSubject yet. Check in above or start a $selectedSubject quiz!"
+              else "Add subjects in your profile to track mastery across your classes.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         } else {
-          subjectSummaries.forEach { summary ->
+          filteredSummaries.forEach { summary ->
             val masteryRatio =
               if (summary.totalCards > 0) summary.masteredCards.toFloat() / summary.totalCards
               else (summary.averageQuizPercent / 100f)
+            val subjStreakDays =
+              subjectStreakDaysByKey[StreakDateUtils.subjectDocKey(summary.subject)] ?: 0
+            val cardIsSelected =
+              isFiltered && summary.subject.equals(selectedSubject, ignoreCase = true)
             Card(
               shape = MaterialTheme.shapes.medium,
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              modifier = Modifier.fillMaxWidth(),
+              border =
+                if (cardIsSelected)
+                  BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                else null,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .clip(MaterialTheme.shapes.medium)
+                  .clickable {
+                    onSelectSubject(
+                      if (cardIsSelected) StreakDateUtils.ALL_SUBJECTS_FILTER else summary.subject
+                    )
+                  }
+                  .testTag("subject_summary_card_${StreakDateUtils.subjectDocKey(summary.subject)}"),
             ) {
               Column(
                 modifier = Modifier.padding(14.dp),
@@ -550,8 +695,35 @@ fun DashboardScreen(
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text(summary.subject, style = MaterialTheme.typography.titleMedium)
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                  ) {
+                    Text(
+                      text = summary.subject,
+                      style = MaterialTheme.typography.titleMedium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subjStreakDays > 0) {
+                      Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                      ) {
+                        Text(
+                          text = "${subjStreakDays}d",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontFamily = MonoFontFamily,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onTertiaryContainer,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                      }
+                    }
+                  }
                   Text(
                     text =
                       if (summary.quizAttempts > 0) "Avg Quiz ${summary.averageQuizPercent}%"
@@ -583,6 +755,11 @@ private fun StudyProgressRing(
   ringColor: Color,
   trackColor: Color,
 ) {
+  val animatedSweep by animateFloatAsState(
+    targetValue = 360f * progress.coerceIn(0.05f, 1f),
+    animationSpec = spring(stiffness = 300f),
+    label = "hero_ring_sweep",
+  )
   Box(
     modifier = Modifier.size(84.dp),
     contentAlignment = Alignment.Center,
@@ -599,7 +776,7 @@ private fun StudyProgressRing(
       drawArc(
         color = ringColor,
         startAngle = -90f,
-        sweepAngle = 360f * progress.coerceIn(0.05f, 1f),
+        sweepAngle = animatedSweep,
         useCenter = false,
         style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
       )

@@ -58,6 +58,22 @@ data class UserProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class SubjectStreak(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val subject: String = "",
+  val streakDays: Long = 0L,
+  val longestStreakDays: Long = 0L,
+  val lastStudyEpochDay: Long = 0L,
+  val todayStudyMinutes: Long = 0L,
+  val totalStudyMinutes: Long = 0L,
+  val recentStudyEpochDays: List<Long> = emptyList(),
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class FlashcardDeck(
   @DocumentId val id: String = "",
   val userId: String = "",

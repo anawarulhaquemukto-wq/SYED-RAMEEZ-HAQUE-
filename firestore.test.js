@@ -515,3 +515,55 @@ test("QuizBankQuestion: owner create/list/attempt update succeed; invalid bounds
     })
   );
 });
+
+// 6. Per-Subject Streak Tracking Tests
+test("SubjectStreak: owner create/update/list succeed; cross-user & negative values fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = pastDate(10000);
+
+  const validSubjectStreak = {
+    userId: ALICE_UID,
+    subject: "Mathematics",
+    streakDays: 2,
+    longestStreakDays: 2,
+    lastStudyEpochDay: 20419,
+    todayStudyMinutes: 10,
+    totalStudyMinutes: 35,
+    recentStudyEpochDays: [20418, 20419],
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").doc("mathematics").set(validSubjectStreak)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").doc("mathematics").update({
+      streakDays: 3,
+      longestStreakDays: 3,
+      todayStudyMinutes: 15,
+      totalStudyMinutes: 40,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Negative streak denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").doc("mathematics").update({
+      streakDays: -1,
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Cross-user read/write denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("subjectStreaks").doc("mathematics").set(validSubjectStreak)
+  );
+});
