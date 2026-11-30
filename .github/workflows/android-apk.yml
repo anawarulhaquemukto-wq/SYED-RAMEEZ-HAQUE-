@@ -61,6 +61,7 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/StudyPulse.apk
+          (cd dist && sha256sum StudyPulse.apk > StudyPulse.apk.sha256)
 
       - name: Build signed release APK (when signing secrets are configured)
         env:
@@ -73,6 +74,7 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "${KEYSTORE_PATH}"
             gradle :app:assembleRelease --no-daemon
             cp app/build/outputs/apk/release/app-release.apk dist/StudyPulse-release.apk
+            (cd dist && sha256sum StudyPulse-release.apk > StudyPulse-release.apk.sha256)
           else
             echo "Release signing secrets not set; skipping release APK."
           fi
@@ -81,7 +83,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Download-StudyPulse-APK
-          path: dist/*.apk
+          path: dist/*
           retention-days: 90
 
       - name: Determine release tag
@@ -108,12 +110,14 @@ jobs:
           body: |
             ## Download StudyPulse (Class 1–12 Android App)
 
-            Download **`StudyPulse.apk`** below under **Assets** to install the app on your Android device.
+            Download **`StudyPulse.apk`** below under **Assets** to install the app on your Android device (with **`StudyPulse.apk.sha256`** for checksum verification).
 
             ### How to Install
             1. Under **Assets**, tap **`StudyPulse.apk`** to download the installer.
             2. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
-          files: dist/*.apk
+          files: |
+            dist/*.apk
+            dist/*.sha256
           draft: false
           prerelease: false
           make_latest: true
