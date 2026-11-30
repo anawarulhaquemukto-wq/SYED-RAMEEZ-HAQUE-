@@ -32,6 +32,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -202,6 +204,12 @@ fun attemptAutoSignIn(
       } else {
         onUnauthenticated()
       }
+    } catch (e: NoCredentialException) {
+      Log.d(AUTH_TAG, "No saved Google credentials for auto sign-in: ${e.message}")
+      onUnauthenticated()
+    } catch (e: GetCredentialException) {
+      Log.w(AUTH_TAG, "Credential Manager auto sign-in skipped: ${e.message}")
+      onUnauthenticated()
     } catch (_: Exception) {
       onUnauthenticated()
     }
@@ -249,6 +257,12 @@ fun onGoogleSignInClicked(
     } catch (e: GetCredentialCancellationException) {
       Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
       onAuthCancelled()
+    } catch (e: NoCredentialException) {
+      Log.w(AUTH_TAG, "No Google account available on device: ${e.message}", e)
+      onAuthError("No Google account found on this device. Add a Google account in Settings and try again.")
+    } catch (e: GetCredentialException) {
+      Log.e(AUTH_TAG, "Google Sign-In credential error", e)
+      onAuthError(e.errorMessage?.toString() ?: e.localizedMessage ?: "Google Sign-In failed.")
     } catch (e: Exception) {
       Log.e(AUTH_TAG, "Google Sign-In failed", e)
       onAuthError(e.localizedMessage ?: "Sign in failed")

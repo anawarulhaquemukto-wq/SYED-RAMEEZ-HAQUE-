@@ -222,7 +222,12 @@ class AiTutorRepository {
       } catch (firstTimeout: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         Log.w(TAG, "$label initial attempt timed out after ${FIRST_ATTEMPT_TIMEOUT_MS}ms; retrying once", firstTimeout)
-        collectStreamedJson(model, prompt, RETRY_ATTEMPT_TIMEOUT_MS)
+        try {
+          collectStreamedJson(model, prompt, RETRY_ATTEMPT_TIMEOUT_MS)
+        } catch (retryErr: Exception) {
+          if (retryErr is CancellationException) throw retryErr
+          throw formatAiException(retryErr)
+        }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

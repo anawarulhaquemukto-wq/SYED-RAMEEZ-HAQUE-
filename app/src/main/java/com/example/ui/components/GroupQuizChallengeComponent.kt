@@ -431,7 +431,7 @@ private fun GroupChallengeQuestionCard(
         Surface(
           shape = MaterialTheme.shapes.medium,
           color =
-            if (myResponse?.isCorrect == true)
+            if (myResponse.isCorrect)
               MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
             else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
           modifier = Modifier.fillMaxWidth(),
@@ -441,10 +441,10 @@ private fun GroupChallengeQuestionCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
-              text = if (myResponse?.isCorrect == true) "Correct!" else "Not quite — review together",
+              text = if (myResponse.isCorrect) "Correct!" else "Not quite — review together",
               style = MaterialTheme.typography.labelLarge,
               color =
-                if (myResponse?.isCorrect == true) MaterialTheme.colorScheme.secondary
+                if (myResponse.isCorrect) MaterialTheme.colorScheme.secondary
                 else MaterialTheme.colorScheme.error,
             )
             Text(

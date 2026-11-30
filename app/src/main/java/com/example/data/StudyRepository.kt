@@ -714,11 +714,13 @@ class StudyRepository(
           .whereEqualTo("deckId", deckId)
           .get()
           .await()
-      val batch = db.batch()
-      cards.documents.forEach { batch.delete(it.reference) }
-      schedules.documents.forEach { batch.delete(it.reference) }
-      batch.delete(deckRef)
-      batch.commit().await()
+      val refsToDelete =
+        cards.documents.map { it.reference } + schedules.documents.map { it.reference } + deckRef
+      refsToDelete.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { ref -> batch.delete(ref) }
+        batch.commit().await()
+      }
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -978,7 +980,7 @@ class StudyRepository(
         subtopic = subtopic.ifBlank { topic },
         difficulty = difficulty,
       )
-    return saveQuestionsToBank(userId, subject, topic, listOf(draft)).map { list ->
+    return saveQuestionsToBank(userId, subject, topic, listOf(draft)).mapCatching { list ->
       list.firstOrNull()
         ?: throw IllegalArgumentException("Question was invalid or already exists in your bank.")
     }
@@ -1269,6 +1271,9 @@ class StudyRepository(
         return Result.failure(IllegalStateException("Study room $code has already ended."))
       }
       if (uid !in session.memberUids) {
+        if (session.memberUids.size >= 20) {
+          return Result.failure(IllegalStateException("Study room $code is full (max 20 members)."))
+        }
         val cleanName = memberName.trim().ifBlank { "Student" }.take(60)
         val newUids = session.memberUids + uid
         val newNames = session.memberNames + cleanName

@@ -298,7 +298,7 @@ service cloud.firestore {
                            incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                            isValidCard(incoming()) &&
-                           exists(/databases/$(database)/documents/users/$(userId)/decks/$(deckId));
+                           existsAfter(/databases/$(database)/documents/users/$(userId)/decks/$(deckId));
 
           allow update: if isOwner(userId) &&
                            isValidId(deckId) &&

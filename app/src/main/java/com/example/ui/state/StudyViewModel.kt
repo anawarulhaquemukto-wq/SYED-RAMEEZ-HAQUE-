@@ -735,26 +735,29 @@ class StudyViewModel(
   ) {
     viewModelScope.launch {
       _isGeneratingDeck.value = true
-      val grade = (profileState.value as? UiState.Success)?.data?.gradeLevel ?: "Class 10"
-      val aiResult = aiRepository.generateFlashcards(subject, topic, grade, cardCount)
-      aiResult
-        .onSuccess { drafts ->
-          studyRepository
-            .createDeckWithCards(
-              userId = currentUserId,
-              title = topic.trim().ifBlank { "$subject Deck" },
-              subject = subject,
-              description = "AI-tailored for $grade ($subject)",
-              initialCards = drafts,
-            )
-            .onSuccess { deckId ->
-              _snackbarMessage.value = "Generated ${drafts.size} flashcards for $topic!"
-              onCreated(deckId)
-            }
-            .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Failed to save deck." }
-        }
-        .onFailure { _snackbarMessage.value = it.localizedMessage ?: "AI deck generation failed." }
-      _isGeneratingDeck.value = false
+      try {
+        val grade = (profileState.value as? UiState.Success)?.data?.gradeLevel ?: "Class 10"
+        val aiResult = aiRepository.generateFlashcards(subject, topic, grade, cardCount)
+        aiResult
+          .onSuccess { drafts ->
+            studyRepository
+              .createDeckWithCards(
+                userId = currentUserId,
+                title = topic.trim().ifBlank { "$subject Deck" },
+                subject = subject,
+                description = "AI-tailored for $grade ($subject)",
+                initialCards = drafts,
+              )
+              .onSuccess { deckId ->
+                _snackbarMessage.value = "Generated ${drafts.size} flashcards for $topic!"
+                onCreated(deckId)
+              }
+              .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Failed to save deck." }
+          }
+          .onFailure { _snackbarMessage.value = it.localizedMessage ?: "AI deck generation failed." }
+      } finally {
+        _isGeneratingDeck.value = false
+      }
     }
   }
 
@@ -1317,31 +1320,34 @@ class StudyViewModel(
     if (_isGeneratingGroupQuiz.value) return
     viewModelScope.launch {
       _isGeneratingGroupQuiz.value = true
-      val profile = (profileState.value as? UiState.Success)?.data
-      val grade = profile?.gradeLevel ?: "Class 10"
-      val name = profile?.displayName?.ifBlank { null } ?: initialDisplayName
-      val cleanTopic = topic.trim().ifBlank { session.focusGoal.ifBlank { session.title } }
-      val aiResult =
-        aiRepository.generateQuiz(
-          subject = session.subject,
-          topic = cleanTopic,
-          gradeLevel = grade,
-          questionCount = questionCount.coerceIn(3, 5),
-          weakTopics = emptyList(),
-        )
-      aiResult
-        .onSuccess { generated ->
-          studyRepository
-            .postGroupQuizBatch(session, name, cleanTopic, generated.questions)
-            .onSuccess { count ->
-              _snackbarMessage.value = "Added $count AI quiz challenges to the room!"
-            }
-            .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not save challenge." }
-        }
-        .onFailure { err ->
-          _snackbarMessage.value = err.localizedMessage ?: "AI challenge generation failed."
-        }
-      _isGeneratingGroupQuiz.value = false
+      try {
+        val profile = (profileState.value as? UiState.Success)?.data
+        val grade = profile?.gradeLevel ?: "Class 10"
+        val name = profile?.displayName?.ifBlank { null } ?: initialDisplayName
+        val cleanTopic = topic.trim().ifBlank { session.focusGoal.ifBlank { session.title } }
+        val aiResult =
+          aiRepository.generateQuiz(
+            subject = session.subject,
+            topic = cleanTopic,
+            gradeLevel = grade,
+            questionCount = questionCount.coerceIn(3, 5),
+            weakTopics = emptyList(),
+          )
+        aiResult
+          .onSuccess { generated ->
+            studyRepository
+              .postGroupQuizBatch(session, name, cleanTopic, generated.questions)
+              .onSuccess { count ->
+                _snackbarMessage.value = "Added $count AI quiz challenges to the room!"
+              }
+              .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not save challenge." }
+          }
+          .onFailure { err ->
+            _snackbarMessage.value = err.localizedMessage ?: "AI challenge generation failed."
+          }
+      } finally {
+        _isGeneratingGroupQuiz.value = false
+      }
     }
   }
 

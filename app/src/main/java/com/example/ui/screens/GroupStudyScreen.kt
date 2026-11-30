@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import java.util.Locale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -398,7 +399,7 @@ private fun LiveStudyRoomView(
 
   val mins = remainingSeconds / 60L
   val secs = remainingSeconds % 60L
-  val formattedTimer = String.format("%02d:%02d", mins, secs)
+  val formattedTimer = String.format(Locale.ROOT, "%02d:%02d", mins, secs)
   val isHost = session.hostId == currentUserId
   val isActive = session.status == "active"
 

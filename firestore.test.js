@@ -182,6 +182,20 @@ test("Decks & Cards: owner CRUD succeeds, @DocumentId id injection & cross-user 
     })
   );
 
+  // Atomic batch creation of deck + initial card + schedule succeeds (matches StudyRepository.createDeckWithCards)
+  const batch = aliceDb.batch();
+  const batchDeckRef = aliceDb.collection("users").doc(ALICE_UID).collection("decks").doc("deck_batch");
+  const batchCardRef = batchDeckRef.collection("cards").doc("card_batch_1");
+  batch.set(batchDeckRef, {
+    ...deckPayload,
+    title: "Atomic Batch Deck",
+  });
+  batch.set(batchCardRef, {
+    ...cardPayload,
+    deckId: "deck_batch",
+  });
+  await assertSucceeds(batch.commit());
+
   // Orphaned card under nonexistent deck fails
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("decks").doc("missing_deck").collection("cards").doc("card_x").set({
